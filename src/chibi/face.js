@@ -2,28 +2,34 @@
 // shader over the texture, so they work at any mesh density and follow the head bone through skinning.
 // (Sliding the texture itself for a jaw drop doesn't work here: the chin's UVs are split into islands.)
 
-// Face landmarks as fractions of the mesh's bind-pose bounding box (x: screen left->right, y: feet->top,
-// z: back->front). Measured from an orthographic front render of chibi-rigged.glb.
+import L from "./face-landmarks.json";
+
+// Face landmarks (face-landmarks.json) are fractions of the mesh's bind-pose bounding box, from its base
+// positions (x: screen left->right, y: feet->top, z: back->front); vFace below is a fragment's position in them.
+const f = (x) => (Number.isInteger(x) ? x.toFixed(1) : String(x));      // a GLSL float literal
+const v2 = ([x, y]) => `vec2(${f(x)}, ${f(y)})`;
+const arr5 = (c) => `float[5](${c.map(f).join(", ")})`;
+const { eyes: { L: EL, R: ER }, mouth: M } = L;
 const FACE_GLSL = `
-  const vec2 EYE_L = vec2(0.3755, 0.7255);      // screen-left eye
-  const vec2 EYE_R = vec2(0.6185, 0.7255);
+  const vec2 EYE_L = ${v2(EL.center)};      // screen-left eye
+  const vec2 EYE_R = ${v2(ER.center)};
   // painted eye outlines, measured by rendering the texture into these coordinates: each eye's x extent
   // (relative to its center) and quartic fits, in u = dx / EYE_HW, of the top edge of the upper lash line,
   // the bottom edge of the eye white, and the lash line's thickness. The lids rest exactly on these, so
   // they open onto the painted eye without a seam.
-  const float EYE_HW = 0.06;
-  const vec2 EYE_XR_L = vec2(-0.0588, 0.0584), EYE_XR_R = vec2(-0.0592, 0.0592);
-  const float TOP_L[5] = float[5](0.01924, 0.00129, -0.01143, -0.00194, -0.01097);
-  const float TOP_R[5] = float[5](0.01939, -0.00101, -0.00912, 0.00169, -0.0128);
-  const float BOT_L[5] = float[5](-0.01887, -0.00419, 0.00989, -0.00142, 0.00301);
-  const float BOT_R[5] = float[5](-0.01847, 0.00576, 0.00785, -0.00119, 0.00584);
-  const float LASH_L[5] = float[5](0.00633, -0.00172, -0.00098, 0.0, 0.0);
-  const float LASH_R[5] = float[5](0.00608, 0.0015, 0.0007, 0.0, 0.0);
+  const float EYE_HW = ${f(L.eyeHalfWidth)};
+  const vec2 EYE_XR_L = ${v2(EL.xRange)}, EYE_XR_R = ${v2(ER.xRange)};
+  const float TOP_L[5] = ${arr5(EL.top)};
+  const float TOP_R[5] = ${arr5(ER.top)};
+  const float BOT_L[5] = ${arr5(EL.bottom)};
+  const float BOT_R[5] = ${arr5(ER.bottom)};
+  const float LASH_L[5] = ${arr5(EL.lash)};
+  const float LASH_R[5] = ${arr5(ER.lash)};
   float poly(float c[5], float u) { return c[0] + u * (c[1] + u * (c[2] + u * (c[3] + u * c[4]))); }
-  const vec2 MOUTH = vec2(0.502, 0.6194);       // seam corners at x 0.420 / 0.584; seam height at x = 0.5
-  const float MOUTH_HALF_W = 0.082;             // half-width of the opening (reaches the corners)
-  const float MOUTH_DROP = 0.02;                // opening height when fully open
-  const float LIP_T = 0.008;                    // lower-lip thickness (painted lip spans ~0.610-0.618)
+  const vec2 MOUTH = ${v2(M.center)};       // seam corners at x 0.420 / 0.584; seam height at x = 0.5
+  const float MOUTH_HALF_W = ${f(M.halfWidth)};             // half-width of the opening (reaches the corners)
+  const float MOUTH_DROP = ${f(M.drop)};                // opening height when fully open
+  const float LIP_T = ${f(M.lipThickness)};                    // lower-lip thickness (painted lip spans ~0.610-0.618)
   // skin tone for the eyelids (linear), sampled from the texture just under the eyes
   const vec3 LID_COLOR = vec3(0.80, 0.40, 0.27);
   const float LID_GLOW = 0.9;   // self-lit lid color through the corner cracks (see eyelid use), matched by eye
@@ -37,7 +43,7 @@ const FACE_GLSL = `
   // found by their bind-pose normal and repainted with this.
   const vec3 HAIR_COLOR = vec3(0.019, 0.015, 0.012);
   float hairUnderside(vec3 f, vec3 n) {
-    float front = smoothstep(0.6, 0.7, f.z);
+    float front = smoothstep(0.6137, 0.7175, f.z);
     // above the eyebrows, anything facing down or back toward the forehead is under a strand
     float fringe = max(smoothstep(-0.25, -0.5, n.y), smoothstep(-0.1, -0.35, n.z)) * smoothstep(0.76, 0.775, f.y);
     // beside the face, hair whose surface faces inward (toward the cheeks)
@@ -45,7 +51,7 @@ const FACE_GLSL = `
     float temple = smoothstep(-0.3, -0.55, n.x * side) * smoothstep(0.19, 0.21, abs(f.x - 0.5)) * smoothstep(0.66, 0.68, f.y);
     return max(fringe, temple) * front;
   }
-  float frontGate(float z) { return smoothstep(0.62, 0.72, z); }   // face surface is z > ~0.8
+  float frontGate(float z) { return smoothstep(0.6345, 0.7383, z); }   // face surface is z > ~0.82
   // front of the head, chin to above the hairline. Tripo's normal map bakes a sharp bevel around every
   // painted feature there (brows, lash lines, hairline) that catches the light as a pale halo, so the
   // normal map is dropped in this region; the mesh itself carries the shape of the brows and fringe.
@@ -55,7 +61,7 @@ const FACE_GLSL = `
   }
   // lip seam, least-squares fit to the darkest row of the painted smile (rms error 0.0004):
   // slightly tilted, lowest just right of center
-  float mouthLine(float x) { float d = x - 0.5; return MOUTH.y + 0.0071 * d + 1.49 * d * d; }
+  float mouthLine(float x) { float d = x - ${f(M.seam.x0)}; return MOUTH.y + ${f(M.seam.c1)} * d + ${f(M.seam.c2)} * d * d; }
   // opening height profile across the mouth: rounded ends, zero at +/- MOUTH_HALF_W; smaller k is fuller
   float mouthProfile(float x, float k) { float u = (x - MOUTH.x) / MOUTH_HALF_W; return pow(max(1.0 - u * u, 0.0), k); }
 `;
@@ -121,7 +127,7 @@ export function addFace(material, faceU) {
               step(EYE_XR_L.x - 0.01, vFace.x - EYE_L.x) * step(vFace.x - EYE_L.x, EYE_XR_L.y + 0.01),
               step(EYE_XR_R.x - 0.01, vFace.x - EYE_R.x) * step(vFace.x - EYE_R.x, EYE_XR_R.y + 0.01));
             // (no front gate: these layers sit deeper in the head than the face surface)
-            lidBack = smoothstep(0.0, 0.2, max(uBlink, smoothstep(0.0, 0.35, uHappy))) * nearEye * step(0.5, vFace.z);
+            lidBack = smoothstep(0.0, 0.2, max(uBlink, smoothstep(0.0, 0.35, uHappy))) * nearEye * step(0.5099, vFace.z);
             l.x = max(l.x, lidBack);
           }
           lidMask = l;

@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- Dev only (vite build only builds index.html): the chibi alone on a stage, frozen in time, for
+     scripts/shots.mjs and for poking at poses from the console through window.__chibi -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>chibi lab</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+<!-- no site framing (styles.css shifts the chibi aside for the page's text and chat panel at some widths) -->
+<div class="stage" id="stage" style="--chibi-shift: 0px; --frame-top: 0px; --frame-bottom: 0px"></div>
+<script type="module" src="/src/chibi/lab.js"></script>
+</body>
+</html>

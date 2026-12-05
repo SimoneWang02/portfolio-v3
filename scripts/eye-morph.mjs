@@ -5,12 +5,13 @@
 import { NodeIO } from "@gltf-transform/core";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import LANDMARKS from "../src/chibi/face-landmarks.json" with { type: "json" };
 
 const [, , src, out] = process.argv;
 
-// eye centers (fractions of the bind-pose bounding box; as EYE_L / EYE_R in face.js) and radii of an
-// ellipse covering each painted eye with a margin
-const EYES = [[0.3755, 0.7255], [0.6185, 0.7255]];
+// eye centers (fractions of the bind-pose bounding box, as in face.js) and radii of an ellipse covering
+// each painted eye with a margin
+const EYES = [LANDMARKS.eyes.L.center, LANDMARKS.eyes.R.center];
 const EYE_SIZE = [0.066, 0.026];
 const FLAT = 1.1, FADE = 1.4;           // fully flattened inside FLAT (in eye radii), fading out by FADE
 const CELL = 0.004;                      // height-grid cell, in bbox fractions

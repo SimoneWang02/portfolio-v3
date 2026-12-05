@@ -9,3 +9,7 @@ dist.old/
 .env.*
 !.env.example
 .cache/
+
+# raw Mixamo downloads (their terms cover using the motion in a project, not redistributing the files)
+models-src/mixamo/
+__pycache__/

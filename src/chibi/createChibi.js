@@ -5,6 +5,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { addFace } from "./face.js";
 import { spring, stepSpring } from "./spring.js";
 import { mouthFor, durationOf, paceFor, isSelfWord } from "./speech.js";
+import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
 const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig, webp textures + meshopt (1.2 MB)
@@ -146,9 +147,11 @@ function loadModel() {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = true;   // self-shadowing: the texture has no baked lighting
         o.frustumCulled = false;                 // bounds don't follow the bones
-        // face effects work in the mesh's own bind-pose space
-        o.geometry.computeBoundingBox();
-        faceU.uBMin.value.copy(o.geometry.boundingBox.min); faceU.uBMax.value.copy(o.geometry.boundingBox.max);
+        // face effects work in the mesh's own bind-pose space: its bounding box, from the base positions only
+        // (geometry.computeBoundingBox() would stretch it to fit every morph target, so adding a morph that
+        // reaches past the mesh would shift every face landmark)
+        const box = new THREE.Box3().setFromBufferAttribute(o.geometry.attributes.position);
+        faceU.uBMin.value.copy(box.min); faceU.uBMax.value.copy(box.max);
         // matte, no metal; keep the roughness map and full-strength normal map for surface detail
         const m = o.material;
         m.metalness = 0;
@@ -157,6 +160,7 @@ function loadModel() {
         const k = o.morphTargetDictionary?.eyesShut;
         if (k !== undefined) eyesShut = { influences: o.morphTargetInfluences, index: k };
       });
+      model.userData.rest = restFrames(model); // every bone's rest pose, for clips (clips.js)
       const arms = [rigArm(model, "Left"), rigArm(model, "Right")];
       const legs = [rigLeg(model, "Left"), rigLeg(model, "Right")];
       model.userData.rig = {
@@ -317,14 +321,26 @@ function springPose(cur, vel, target, freq, zeta, dt) {
   }
 }
 
+// seedable PRNG (mulberry32) for the dev lab, so a scripted sequence plays out the same every run
+function mulberry32(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
  * Mounts the chibi into `container` (which must be position: relative/absolute/fixed).
  * `mini`: start in the small companion framing (see setMini).
+ * `lab`: dev only (chibi-lab.html): no entrance, and time stands still until window.__chibi.step() moves it.
  * Returns controls for the chat to drive, plus dispose().
  */
-export function createChibi(container, { mini = false, onProgress, onLoaded, onError } = {}) {
+export function createChibi(container, { mini = false, lab = false, onProgress, onLoaded, onError } = {}) {
   let disposed = false;
   let width = container.clientWidth || 1, height = container.clientHeight || 1;
+  let rand = Math.random; // seeded in the lab
 
   // ---------- scene ----------
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -412,7 +428,8 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     model = m;
     body.add(model);
     onLoaded?.();
-    if (miniT) greet(); else startEntrance(); // plays even with reduced motion: it's brief, and the site's first impression
+    if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
+    else if (miniT) greet(); else startEntrance(); // plays even with reduced motion: it's brief, and the site's first impression
   }, (err) => {
     if (disposed) return;
     console.error(err);
@@ -434,9 +451,13 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
       clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1.1, 1.1),
       clamp(-((e.clientY - r.top) / r.height) * 2 + 1, -1.1, 1.1));
   }
-  addEventListener("pointermove", onPointerMove);
-  addEventListener("pointerdown", onPointerMove); // touch screens have no hover: look where the visitor taps
-  addEventListener("keydown", wake); // typing in the chat
+  // (not in the lab: Chrome sends the page synthetic mouse moves now and then, which would turn the head mid-script;
+  // scripts aim the gaze with __chibi.setPointer instead)
+  if (!lab) {
+    addEventListener("pointermove", onPointerMove);
+    addEventListener("pointerdown", onPointerMove); // touch screens have no hover: look where the visitor taps
+    addEventListener("keydown", wake); // typing in the chat
+  }
   const onPointerLeave = () => cursorPx.set(-1e4, -1e4);
   document.documentElement.addEventListener("pointerleave", onPointerLeave);
 
@@ -551,14 +572,14 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     hopPhase = 1; hopT = 0; hopPower = power;
   }
   function spin() { if (spinT < 0) spinT = 0; hop(1.2); grin(1.3); }
-  function grin(sec) { grinUntil = Math.max(grinUntil, clock.elapsedTime + sec); }
+  function grin(sec) { grinUntil = Math.max(grinUntil, now + sec); }
   function startFidget(name) {
-    fidget = name; fidgetT = 0; fidgetSide = Math.random() < 0.5 ? -1 : 1;
+    fidget = name; fidgetT = 0; fidgetSide = rand() < 0.5 ? -1 : 1;
     if (name === "tilt") nudge(0.6);
   }
   // any sign of the visitor: wake up (with a start) and hold off fidgeting for a bit
   function wake() {
-    const t = clock.elapsedTime;
+    const t = now;
     lastActive = t;
     nextFidget = Math.max(nextFidget, t + 4);
     if (asleep) { asleep = false; hop(0.5); nudge(-1.2); }
@@ -568,35 +589,39 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
   // --- face: blinking + lip flap ---
   let nextBlink = 1.5, blinkT = -1, doubleBlink = false;
   let mouth = 0;
+  // seconds since mount: the sum of every frame's real step (the steps themselves are capped in update)
   const clock = new THREE.Clock();
+  let now = 0;
+  // dev lab switches: auto = blinks, fidgets and dozing off on their own; debugView = camera / turntable override
+  let auto = true, debugView = null, baseYaw = 0;
   function speak(text) {
     if (speechPos > 400) { const k = Math.floor(speechPos); speech = speech.slice(k); speechPos -= k; }
     speech += text;
   }
   function newPhrase(strength) {     // a fresh head pose (and a nod) for the next phrase
-    talkHead.p = (Math.random() - 0.5) * 0.12 * strength;
-    talkHead.y = (Math.random() - 0.5) * 0.3 * strength;
-    talkHead.r = (Math.random() - 0.5) * 0.25 * strength;
+    talkHead.p = (rand() - 0.5) * 0.12 * strength;
+    talkHead.y = (rand() - 0.5) * 0.3 * strength;
+    talkHead.r = (rand() - 0.5) * 0.25 * strength;
     nudge(0.5 + 0.7 * strength);
   }
   // react to having just "said" speech[i]
   function onSaid(i) {
-    const ch = speech[i], t = clock.elapsedTime;
+    const ch = speech[i], t = now;
     if (/[.!?\n]/.test(ch)) {
       newPhrase(1);
       gesture = ch === "?" ? GESTURES.shrug : GESTURES.rest;
       nextGesture = t + 0.7;
       if (ch === "!") grin(0.35);
-      if (Math.random() < 0.5 && blinkT < 0) blinkT = 0;
+      if (rand() < 0.5 && blinkT < 0) blinkT = 0;
     } else if (/[,;:]/.test(ch)) newPhrase(0.5);
     else if (/[\p{L}\d]/u.test(ch) && (i === 0 || /\s/.test(speech[i - 1]))) { // a word starts
       const word = speech.slice(i).match(/^[\p{L}\d']+/u)?.[0] ?? "";
       if (isSelfWord(word)) { gesture = GESTURES.chest; nextGesture = t + 0.9; }
       else if (t >= nextGesture) {
         let g;
-        do g = GESTURES[TALK_GESTURES[Math.floor(Math.random() * TALK_GESTURES.length)]]; while (g === gesture);
-        gesture = g; nextGesture = t + 1 + Math.random() * 1.2;
-      } else if (Math.random() < 0.35) {                      // a beat: flick the gesturing hand on the word
+        do g = GESTURES[TALK_GESTURES[Math.floor(rand() * TALK_GESTURES.length)]]; while (g === gesture);
+        gesture = g; nextGesture = t + 1 + rand() * 1.2;
+      } else if (rand() < 0.35) {                      // a beat: flick the gesturing hand on the word
         (beatArm === "left" ? armLv : armRv).bend += 1.4; nudge(0.25);
       }
     }
@@ -609,8 +634,8 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     el.style.left = `${at.x}px`; el.style.top = `${at.y}px`;
     let html = '<div class="hi5-flash"></div><div class="hi5-ring"></div>';
     for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * 360 + (Math.random() - 0.5) * 20;
-      html += `<i class="hi5-spark${i % 2 ? " alt" : ""}" style="--a:${a}deg;--d:${50 + Math.random() * 30}px"></i>`;
+      const a = (i / 10) * 360 + (rand() - 0.5) * 20;
+      html += `<i class="hi5-spark${i % 2 ? " alt" : ""}" style="--a:${a}deg;--d:${50 + rand() * 30}px"></i>`;
     }
     el.innerHTML = html + '<span class="hi5-text">nice!</span>';
     container.appendChild(el);
@@ -704,15 +729,18 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
   const frameFull = (aspect) => { fullZ = aspect < 0.8 ? 7 : 5.2; fullY = aspect < 0.8 ? 1.2 : 1.05; };
   frameFull(innerWidth / Math.max(1, innerHeight - frameT[0] - frameT[1])); // the full-size frame, even if starting mini
 
-  function animate() {
-    const dt = Math.min(clock.getDelta(), 0.05);
-    const t = clock.elapsedTime;
+  // move the animation on by `step` seconds of real time (simulated in steps of at most 50 ms, so a stalled
+  // tab picks up where it left off instead of jumping)
+  function update(step) {
+    now += step;
+    const dt = Math.min(step, 0.05);
+    const t = now;
 
     // thinking or talking counts as activity: no fidgeting or dozing off straight after an answer
     if (mood !== "idle") { lastActive = t; nextFidget = Math.max(nextFidget, t + 5); }
     // dozing off when idle and nobody's around for a while; wake() snaps out of it
     const busy = !!enter || waveT >= 0 || fiveT >= 0 || spinT >= 0 || hopPhase > 0;
-    if (!asleep && mood === "idle" && !busy && !fidget && t - lastActive > SLEEP_AFTER) asleep = true;
+    if (auto && !asleep && mood === "idle" && !busy && !fidget && t - lastActive > SLEEP_AFTER) asleep = true;
     sleepK = lerp(sleepK, asleep ? 1 : 0, 1 - Math.exp(-dt * (asleep ? 0.7 : 8)));
     zzz.classList.toggle("on", asleep && sleepK > 0.6);
 
@@ -720,9 +748,9 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     if (fidget) {
       fidgetT += dt;
       if (fidgetT > FIDGET_LEN[fidget] || mood !== "idle" || asleep) fidget = null;
-    } else if (!reduceMotion && mood === "idle" && !busy && !asleep && t >= nextFidget) {
-      startFidget(Math.random() < 0.5 ? "look" : "tilt");
-      nextFidget = t + 7 + Math.random() * 8;
+    } else if (auto && !reduceMotion && mood === "idle" && !busy && !asleep && t >= nextFidget) {
+      startFidget(rand() < 0.5 ? "look" : "tilt");
+      nextFidget = t + 7 + rand() * 8;
     }
 
     // breathing: a bob and a gentle stretch on the same cycle (the body stretches just ahead of rising)
@@ -824,7 +852,7 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     } else legPose[0].hip = legPose[1].hip = legPose[0].knee = legPose[1].knee = legPose[0].toes = legPose[1].toes = 0;
 
     // blink: quick close, slower open; sometimes a double blink
-    if (blinkT < 0 && t >= nextBlink) { blinkT = 0; doubleBlink = Math.random() < 0.2; }
+    if (auto && blinkT < 0 && t >= nextBlink) { blinkT = 0; doubleBlink = rand() < 0.2; }
     let blink = 0;
     if (blinkT >= 0) {
       blinkT += dt;
@@ -832,7 +860,7 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
       blink = blinkT < close ? blinkT / close : Math.max(0, 1 - (blinkT - close) / open);
       if (blinkT > close + open) {
         blinkT = -1;
-        nextBlink = t + (doubleBlink ? 0.12 : 2 + Math.random() * 3.5);
+        nextBlink = t + (doubleBlink ? 0.12 : 2 + rand() * 3.5);
         if (doubleBlink) doubleBlink = false;
       }
     }
@@ -860,8 +888,8 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
 
     // thinking: every couple of seconds glance to the other side or tap the chin
     if (mood === "thinking" && t >= nextPonder) {
-      if (Math.random() < 0.6) thinkSide = -thinkSide; else tapT = 0;
-      nextPonder = t + 1.6 + Math.random() * 1.4;
+      if (rand() < 0.6) thinkSide = -thinkSide; else tapT = 0;
+      nextPonder = t + 1.6 + rand() * 1.4;
     }
     if (tapT >= 0) { tapT += dt; if (tapT > 0.7 || mood !== "thinking") tapT = -1; }
     thoughts.classList.toggle("on", mood === "thinking");
@@ -891,7 +919,7 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
       else if (enter.phase === "walk") { tp = -0.03; ty = -0.6 * bodyYaw.x; tr = 0.35 * peekLean; } // an eye on the visitor
       else { tp = 0; ty = -bodyYaw.x; tr = 0; }                       // turning: the head gets there first
     }
-    if (Math.abs(ty - lastYaw) > 0.35 && blinkT < 0) { blinkT = 0; doubleBlink = false; } // blink on a big look
+    if (auto && Math.abs(ty - lastYaw) > 0.35 && blinkT < 0) { blinkT = 0; doubleBlink = false; } // blink on a big look
     lastYaw = ty;
     const hf = mood === "talking" ? 2 : 1.5;
     stepSpring(head.x, tp, hf, 0.6, dt); stepSpring(head.y, ty, hf, 0.6, dt); stepSpring(head.z, tr, hf, 0.6, dt);
@@ -1017,27 +1045,14 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     body.rotation.set(nod * 0.06 + lean + talkLean + sleepK * 0.05 + bodyPitch.x, bodyYaw.x + spinS.x,
       Math.sin(t * 1.1) * 0.02 + (mood === "talking" ? head.z.x * 0.2 : 0)
       - 0.55 * peekLean + gaitSway * 0.6, "YXZ"); // leaning out to peek (top toward the middle); a slight waddle
+    baseYaw = body.rotation.y;
+    if (debugView?.yaw) body.rotation.y += debugView.yaw; // lab turntable (the lights stay put, as on the site)
     // hips shifting over the planted foot, along the body's own sideways axis
     body.position.set(gaitSway * Math.cos(bodyYaw.x), 0, -gaitSway * Math.sin(bodyYaw.x));
     const sq = THREE.MathUtils.clamp(squash.x, 0.75, 1.3);
     body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
     root.position.y = y;
-    if (model) {
-      // move the tag by however the head moved from its rest pose (turns, nods, hops, spins, sway),
-      // as if it were glued to the head: no lag, no drift
-      const { headRest } = model.userData.rig, headBone = model.userData.rig.head.bone;
-      headBone.getWorldQuaternion(_q).multiply(_q2.copy(headRest.q).invert());
-      tag.group.quaternion.copy(_q);
-      tag.group.position.set(0, TAG_Y, 0).sub(headRest.pos).applyQuaternion(_q).add(headBone.getWorldPosition(_v));
-      const tagScale = Math.max(0, 1 - miniK * 1.6) * Math.max(0, tagS.x); // gone well before the box is done shrinking
-      tag.group.scale.setScalar(tagScale);
-      tag.group.visible = tagScale > 0.01;
-    }
-    // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes
-    if (model && (asleep || mood === "thinking" || aha)) {
-      toPx(model.userData.rig.head.bone.getWorldPosition(_v).add(_v2.set(0.45, 0.55, 0)), _px);
-      for (const el of [zzz, thoughts, aha]) if (el) { el.style.left = `${_px.x}px`; el.style.top = `${_px.y}px`; }
-    }
+    placeAttachments();
     const lift = Math.max(0, y) / 0.35;                 // 0 on the ground .. 1 at the top of a hop
     blob.visible = !!model;
     blob.position.x = root.position.x;
@@ -1054,17 +1069,47 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     camera.position.z = lerp(fullZ, 4.9, miniK);
     camera.lookAt(0, lerp(fullY, 1.3, miniK), 0);
     applyShift();
-
-    renderer.render(scene, camera);
+    if (debugView) viewCamera();
   }
+
+  // things glued to the head: the name tag, and the emotes beside it
+  function placeAttachments() {
+    if (!model) return;
+    // move the tag by however the head moved from its rest pose (turns, nods, hops, spins, sway),
+    // as if it were glued to the head: no lag, no drift
+    const { headRest } = model.userData.rig, headBone = model.userData.rig.head.bone;
+    headBone.getWorldQuaternion(_q).multiply(_q2.copy(headRest.q).invert());
+    tag.group.quaternion.copy(_q);
+    tag.group.position.set(0, TAG_Y, 0).sub(headRest.pos).applyQuaternion(_q).add(headBone.getWorldPosition(_v));
+    const tagScale = Math.max(0, 1 - miniK * 1.6) * Math.max(0, tagS.x); // gone well before the box is done shrinking
+    tag.group.scale.setScalar(tagScale);
+    tag.group.visible = tagScale > 0.01 && !debugView?.noTag;
+    // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes
+    if (asleep || mood === "thinking" || aha) {
+      toPx(headBone.getWorldPosition(_v).add(_v2.set(0.45, 0.55, 0)), _px);
+      for (const el of [zzz, thoughts, aha]) if (el) { el.style.left = `${_px.x}px`; el.style.top = `${_px.y}px`; }
+    }
+  }
+
+  // lab camera: `dist` from the chibi, looking straight at height `y` (and `x`); without `dist`, the site's framing
+  function viewCamera() {
+    if (debugView.dist === undefined) return;
+    const x = debugView.x ?? 0, y = debugView.y ?? 1.05;
+    camera.position.set(x, y, debugView.dist);
+    camera.lookAt(x, y, 0);
+    camera.updateMatrixWorld();
+  }
+
+  function draw() { renderer.render(scene, camera); }
+  function animate() { update(clock.getDelta()); draw(); }
   // every other refresh on 120 Hz+ screens (ProMotion Macs, many phones): twice the drawing for no visible
   // gain. Up to 100 Hz every refresh is drawn (a 90 Hz phone halved would only get 45 fps). The animation
   // runs on elapsed time, so skipped screen refreshes just mean bigger steps.
-  let lastFrameAt = -Infinity;
-  function tick(now) {
+  let lastFrameAt = -Infinity, paused = lab;
+  function tick(ts) {
     frame = requestAnimationFrame(tick);
-    if (now - lastFrameAt < 9.5) return;
-    lastFrameAt = now;
+    if (paused || ts - lastFrameAt < 9.5) return;
+    lastFrameAt = ts;
     animate();
   }
 
@@ -1083,8 +1128,56 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
   if (import.meta.env.DEV) {
     window.__chibi = {
       setMood: (m) => { mood = m; }, setFace: (f) => { debugFace = f; }, camera, renderer,
-      fidget: startFidget, sleep: () => { lastActive = -1e3; }, hop, spin,
+      fidget: startFidget, sleep: () => { lastActive = -1e3; asleep = true; }, hop, spin,
       gesture: (name) => { mood = "talking"; gesture = GESTURES[name]; nextGesture = Infinity; }, enter: startEntrance,
+      wave: () => { waveT = 0; grin(1.6); },
+      // a high five onto stage pixel (x, y), as a click there would; false if no arm can reach it
+      highFive: (x, y) => {
+        const px = new THREE.Vector2(x, y), arm = canHighFive() && reachFor(px);
+        if (!arm) return false;
+        fiveArm = palmArm = arm; fiveHit0 = aimAt(arm, px); fiveT = 0; fiveHit = false;
+        return true;
+      },
+      // --- deterministic lab (chibi-lab.html, scripts/shots.mjs) ---
+      pause: (on = true) => { paused = on; if (!on) clock.getDelta(); },
+      // advance `sec` seconds in fixed steps, then draw once
+      step: (sec, fps = 60) => { for (let i = Math.round(sec * fps); i > 0; i--) update(1 / fps); draw(); return now; },
+      seed: (n) => { rand = mulberry32(n); },
+      auto: (on) => { auto = on; if (!on) { blinkT = -1; fidget = null; } },
+      skipEntrance: () => { if (enter) endEntrance(); tagS.x = 1; tagS.v = 0; bodyYaw.x = bodyYaw.v = 0; },
+      setPointer: (x, y) => { pointer.set(x, y); },
+      // { yaw: turntable (rad), dist / x / y: camera distance and the point it looks at, noTag: hide the name tag };
+      // null for the site's view.
+      // Applies to the current pose without advancing time, and redraws.
+      view: (v) => {
+        debugView = v;
+        if (model) { body.rotation.y = baseYaw + (v?.yaw ?? 0); placeAttachments(); }
+        if (v) viewCamera();
+        draw();
+      },
+      capture: () => { draw(); return renderer.domElement.toDataURL("image/png"); },
+      // every bone's world position
+      probe: () => {
+        const out = {};
+        model?.traverse((o) => { if (o.isBone) out[o.name] = o.getWorldPosition(new THREE.Vector3()).toArray(); });
+        return out;
+      },
+      state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null }),
+      // the chibi posed by the clip in the GLB at `url` (its first animation) at each of `times`, from rest:
+      // { t: { bone: position in the model's own frame (the GLB's scene space) } } (scripts/clip-proof.mjs)
+      testClip: async (url, times) => {
+        const gltf = await new GLTFLoader().loadAsync(url);
+        const { rest } = model.userData, clip = bindClip(gltf.animations[0], restFrames(gltf.scene), rest);
+        const out = {};
+        for (const t of times) {
+          for (const r of rest.values()) r.obj.quaternion.copy(r.r);
+          clip.sample(t, (bone, q) => bone.quaternion.copy(q));
+          model.updateMatrixWorld(true);
+          const pos = (out[t] = {});
+          model.traverse((o) => { if (o.isBone) pos[o.name] = model.worldToLocal(o.getWorldPosition(new THREE.Vector3())).toArray(); });
+        }
+        return out;
+      },
     };
   }
 
@@ -1096,7 +1189,7 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     think() {
       wake(); mood = "thinking";
       speech = ""; speechPos = 0;
-      thinkSide = Math.random() < 0.5 ? -1 : 1; nextPonder = clock.elapsedTime + 1.2;
+      thinkSide = rand() < 0.5 ? -1 : 1; nextPonder = now + 1.2;
     },
     // first streamed chunk arrived: "aha!"
     startTalking() {
@@ -1115,7 +1208,7 @@ export function createChibi(container, { mini = false, onProgress, onLoaded, onE
     },
     // `chunk` is the part of the answer that just arrived
     speakChunk(chunk) {
-      lastActive = clock.elapsedTime;
+      lastActive = now;
       speak(chunk);
     },
     // the answer has fully arrived (or failed): finish saying it, then relax
