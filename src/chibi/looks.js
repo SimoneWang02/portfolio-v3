@@ -57,7 +57,8 @@ const FRAGMENT_PARS = `
     float dx = vFace.x - c.x;
     if (dx < xr.x || dx > xr.y) return 0.0;
     float u = dx / EYE_HW, y = vFace.y - c.y;
-    return smoothstep(-aa, aa, y - poly(bot, u)) * (1.0 - smoothstep(-aa, aa, y - poly(top, u)));
+    // (fading in above the lower lid's rim, which would catch the light as a white hairline)
+    return smoothstep(0.002, 0.006 + aa, y - poly(bot, u)) * (1.0 - smoothstep(-aa, aa, y - poly(top, u)));
   }
   // around an eye (1 over it, fading out a little beyond its outline)
   float eyeSocket(vec2 c) { return 1.0 - smoothstep(1.0, 1.5, length((vFace.xy - c) / vec2(0.075, 0.032))); }

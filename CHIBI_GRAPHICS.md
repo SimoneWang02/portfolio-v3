@@ -11,8 +11,8 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | 0 | Tooling and safety net | **Done (2026-12-04)** |
 | 1 | Smoother frames, sharper textures, fingers and shoulders | **Done (2026-12-07)** |
 | Looks | Contact shading, a look per material (hair, cloth, skin, eyes), holes filled. Taken out of Phase 3 and done early | **Done (2026-12-07)** |
-| 2 | Eyes that move (gaze), mouth shapes per sound (visemes) | Next |
-| 3 | The rest of the model fixes, a lite model for phones | To do |
+| 2 | Eyes that move (gaze), mouth shapes per sound (visemes) | **Done (2026-12-07)** |
+| 3 | The rest of the model fixes, a lite model for phones | Next |
 | 4 | Hair and hood bounce | To do |
 | 5 | Brows and facial expressions | To do |
 | 6 | Blender clips and the laptop | To do; needs the Mixamo clips below |
@@ -38,11 +38,12 @@ Setup on a new machine:
 ### Screenshot tests: `npm run shots -- <list> [--baseline] [--tag name] [--against tag] [--only a,b]`
 
 - Plays scripted poses on `chibi-lab.html` in headless Chromium with software GL (SwiftShader), so the pixels don't depend on the GPU.
-- Four lists in `scripts/shots/`:
+- Five lists in `scripts/shots/`:
   - `baseline.mjs`: 15 states (idle, blink, happy, mouth open, talking, thinking, wave, high five, hop crouch and apex, spin, sleep, explain, shrug, chest), each from 2-3 views. 34 shots, about 55 s.
   - `hands.mjs`: the hands and shoulders up close in the states that use them. 27 shots, about 40 s.
   - `fingers.mjs`: every hand shape on both hands (back, palm, edge-on), a curl sweep, and fingers curled far from their neighbours. 110 shots, about 80 s.
   - `looks.mjs`: the surfaces up close and from all round (full body, head and shoulders, torso, face, feet), standing still and in a few poses. 22 shots, about 30 s.
+  - `face.mjs`: the eyes held in six directions, a glance (the eyes arriving before the head), looking down, thinking, a half blink, the mouth's shape for nine sounds, and four moments of a spoken sentence. 57 shots, about 95 s.
 - Output: `.cache/shots/<list>/<tag>/grid.png`. Against `.cache/shots/<list>/baseline/` (or the run named by `--against`) it also writes `diff.png` (what changed, in red), `compare.png` (before | after for each changed shot) and `report.json`. A pixel counts as changed past 2/255.
 - Repeat runs are byte-identical. Any diff is a real change.
 - `.cache` isn't committed. On a new machine, make the baseline from the commit you want to compare against: `npm run shots -- baseline --baseline`.
@@ -57,6 +58,11 @@ Setup on a new machine:
 - `scripts/build-model.mjs` runs the stages (eye morph, cuff weights, fill holes, then the contact-shading bake, which must stay last) into `.cache/model/`, compresses with gltf-transform (meshopt, WebP textures) into `public/chibi-rigged.glb`, then runs `scripts/verify-model.mjs`. About 25 s, most of it the bake.
 - verify-model checks the bounding box against the source, the joints (names, order, count), skin weights summing to 1, the morph names, that the mesh is watertight, that the baked shading is there and survives compression, and the budget (1.35 MB, 95k triangles). Today: 1.27 MB, 91,146 triangles, 65 joints.
 - It rebuilds the committed GLB byte for byte. `sharp` is pinned to exactly 0.35.5 because a newer one encodes the WebP textures differently.
+
+### Measuring the painted face
+
+- `node scripts/face-render.mjs <model.glb> <out.png> [x0 y0 x1 y1]` draws the painted texture flat, from the front, in the face shader's coordinates (fractions of the bounding box). Default: both eyes.
+- `node scripts/measure-eyes.mjs` measures the painted irises from that: center and radius of each iris and pupil, the catchlight, and the colours. The numbers in `src/chibi/face-landmarks.json` under `iris` come from it (rounded, and averaged over the two eyes where they should match).
 
 ### Clip check: `npm run clip-proof`
 
@@ -73,13 +79,17 @@ Setup on a new machine:
 ### The lab page: `chibi-lab.html`
 
 - Dev only (`npm run dev`, then `/chibi-lab.html`; add `?live` to run in real time with the entrance).
-- With `?live` it shows a panel of buttons for every state, gesture, hand shape and a few camera views, a strength slider for each look, and buttons to show what the shader takes each surface for. This is the way to see gestures without the chat (which needs the backend running).
+- With `?live` it shows a panel of buttons for every state, gesture, hand shape and a few camera views, buttons that hold the eyes in a direction or the mouth in a sound's shape, a strength slider for each look, and buttons to show what the shader takes each surface for. This is the way to see gestures and talking without the chat (which needs the backend running).
+- The lab ignores the mouse (see the traps below), so the eyes don't follow it there. They do on the site.
 - `createChibi(el, { lab: true })` stops time until a script moves it. `window.__chibi` drives it:
   - `seed(n)` and `auto(false)` (no blinks, fidgets or dozing off on their own)
   - `skipEntrance()`, `step(seconds, fps)`, `pause(on)`
   - `view({ yaw, dist, y, at, pitch, noTag })`: turntable and camera. `at` is a bone's name to look at; `pitch` raises the camera to look down on it.
   - `setArm(side, pose)`, `setShoulder(side, { lift, push })`, `setFingers(side, shape or values)`: hold an arm, shoulder or hand in a pose whatever the chibi is doing (`side` is "left" or "right" on screen; `null` lets go)
-  - `setPointer`, `probe`, `state`, `capture`, `testClip(url, times)`
+  - `setGaze([x, y])`: hold the eyes somewhere, each from -1 to 1 (+ is right on screen, and up); `null` lets go
+  - `setFace({ blink, happy, mouth, lips, teeth, morph })`: hold any of the face's values; `viseme(letter, next)` gives the `{ open, lips, teeth }` for a letter
+  - `state()`: time, mood, entrance phase, and where it's looking (`pointer`, `head`, `body`, `gaze`)
+  - `setPointer`, `probe`, `capture`, `testClip(url, times)`
   - `setLook({ ao, hair, sheen, skin, eyes, debug })`: the strength of each look (0 is off; `looks` holds the defaults), and `debug` to show the materials (1), the contact shading (2), the hair band (3) or the strand direction (4). Also on the site in dev.
   - `stats()`: the screen's measured rate and how the drawn frames were spaced (also on the site in dev)
 - `scripts/lab.mjs` starts Vite and Chromium for the scripts.
@@ -97,6 +107,19 @@ Setup on a new machine:
 - The face shader works in the mesh's bind-pose bounding box. That box is now computed from the base positions only: three's `computeBoundingBox()` also stretches it over every morph target, so adding a brow morph would have shifted every face landmark. The face's z thresholds were remapped to the new box (`z_new = 1.037803 * z_old - 0.008953`, taken from the shipped GLB), so it renders the same.
 - Face landmarks (eye centers, mouth) live in `src/chibi/face-landmarks.json`, shared by `face.js` and the Node scripts.
 - `vFace` is taken before morphs are applied, so the lids, mouth and (later) eye decal stay on the painted texture while morphs move the mesh under them, as a UV would.
+
+**Eyes and mouth**
+
+- The eyes are redrawn by the face shader over the painted ones: the white, the iris with its pupil, and the catchlight, clipped to the opening between the lash line and the bottom of the white. The irises can then sit anywhere (`uGaze`). No eye texture is needed (the plan was to bake one): the painted eye is simple enough to draw, and it stays sharp up close.
+- The opening's edges are the same fits the eyelids use. The redrawn eye reaches 0.0015 into the white's soft lower fringe and a sliver of lash is redrawn above it, so nothing of the old painted iris shows when the new one moves away.
+- The painted irises are bigger than the opening is tall, and sit toward the nose (0.016 of the width in from each eye's center). They have room to travel about one iris radius sideways but only a third of that up or down. A downward look is mostly told by the upper lids, which follow it (`uLid`).
+- A lid that's only part-way down (thinking, a downward look) leaves the eye's corners alone. Before, the lash line reached past the corners and hooked down, which was only right for a fully shut eye.
+- The eyes aim 1.5 times as far round as the head is heading, and get there in about a tenth of a second. What they show is that aim less the head's turn so far, so they lead a turn and settle back as the head arrives. Yaws are measured from facing the visitor (the body's turn plus the head's).
+- While the chibi walks in, its eyes stay on the visitor. While it talks, they stay on the visitor as the head gestures. While it thinks, they go up and to the side.
+- With `auto` on, the eyes shift a little every second or two. The screenshot lists switch `auto` off.
+- Testing the site in headless Chrome: the entrance plays first (the eyes are on the visitor, not the mouse, until it ends), and software rendering at a full-size window runs several times slower than real time. Use a small window and wait for `state().enter` to go from a phase name back to null.
+- Mouth shapes (`visemeFor` in `speech.js`) have three numbers: how far the jaw opens, the lips from rounded (-1) to spread (+1), and how much the upper teeth show. The jaw pulses with each letter. The lips are slower and start toward the next letter's shape half-way through the current one.
+- A rounded mouth is narrower than the painted smile line, so the ends of that line still show beside it. It isn't noticeable in motion.
 
 **Looks (`src/chibi/looks.js`)**
 
@@ -147,12 +170,17 @@ Setup on a new machine:
 
 ## What the baseline shows (what the next phases fix)
 
-- The pupils always look straight ahead, even while thinking (Phase 2).
-- The mouth only opens and closes, with no shapes per sound (Phase 2).
 - Hair and hood are rigid in hops and spins (Phase 4).
 - The brows never move (Phase 5).
 
 ## Finished phases
+
+### Phase 2: eyes that move, mouth shapes per sound (shader and code only)
+
+- **Eyes:** they follow the pointer, arriving before the head does. They glance about a little when idle, look up and aside while thinking, stay on the visitor while talking and while walking in, and the upper lids follow a downward look.
+- **The eye itself:** the iris has a darker pupil, a faint glow in its lower half and a darker rim, and the upper lid casts a soft shadow on the eye. At rest it sits exactly where the painted one did.
+- **Mouth:** each letter has a shape, not just an opening: wide open for "a", rounded for "o" and "u", spread with teeth for "e" and "i", teeth on the lip for "f" and "v", shut for "m", "b" and "p". Pairs like "sh", "th", "oo" and "ee" count as one sound.
+- The model file is unchanged.
 
 ### Looks: contact shading and a look per material (shader and two build stages)
 
@@ -190,13 +218,6 @@ Setup on a new machine:
 - **Gestures retuned:** the forearm now rolls (`twist`) so the palms turn up in the shrug and the explaining hand, and face each other when presenting. The hand on the chest now lies across it with the palm to it; it used to be held up in front, edge-on.
 
 ## Remaining phases
-
-### Phase 2: gaze and visemes
-
-- **Eye decal:** the eyes can't be moved by shifting UVs: each eye is split across 14-29 UV islands. Instead, `scripts/eye-decal.mjs` bakes the eye region into face space as a sclera tile and an iris tile, written to `public/chibi-eyes.webp`.
-- **face.js:** draws the iris at an offset (`uGaze`), clipped to the eye opening, plus procedural catchlights.
-- **Gaze controller:** the eyes lead the pointer with quick jumps and the head follows; small idle eye movements; the upper lid follows a downward look; eyes up or aside while thinking.
-- **Visemes:** `visemeFor(ch, next)` in `speech.js` returns open, wide, round, bite and teeth. Each channel is sprung and leads the next letter by about 40 ms (coarticulation). face.js uses them for mouth width, roundness, an f/v lip bite, and teeth for any shape.
 
 ### Phase 3: model fixes (Node stages)
 

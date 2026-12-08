@@ -6,12 +6,28 @@
     "Eyes: L / R are screen left / right. xRange is the painted eye's x extent relative to its center; top, bottom and lash are",
     "quartic fits, in u = dx / eyeHalfWidth, of the top edge of the upper lash line, the bottom edge of the eye white, and the",
     "lash line's thickness (y offsets from the center). Mouth: seam is the lip line, y = center.y + c1 (x - x0) + c2 (x - x0)^2,",
-    "a least-squares fit to the darkest row of the painted smile (rms error 0.0004)."
+    "a least-squares fit to the darkest row of the painted smile (rms error 0.0004).",
+    "Irises (scripts/measure-eyes.mjs): each eye's iris is where the painted iris's center sits, relative to the eye's center.",
+    "Under iris: radius (a fraction of the box's height; the iris is round on the model, so its x radius in these coordinates is",
+    "radius / aspect), pupil (its radius as a share of the iris's), shine (the catchlight: offset from the iris's center and radius,",
+    "in fractions of the height) and the painted colours (linear rgb). aspect: the box's width over its height (0.6195)."
   ],
+  "iris": {
+    "radius": 0.0195,
+    "pupil": 0.64,
+    "shine": { "offset": [-0.0095, 0.0073], "radius": 0.003 },
+    "colors": {
+      "sclera": [0.77, 0.735, 0.715],
+      "ring": [0.032, 0.024, 0.021],
+      "pupil": [0.011, 0.01, 0.0086],
+      "shine": [0.75, 0.72, 0.72]
+    }
+  },
   "eyeHalfWidth": 0.06,
   "eyes": {
     "L": {
       "center": [0.3755, 0.7255],
+      "iris": [0.0155, -0.0013],
       "xRange": [-0.0588, 0.0584],
       "top": [0.01924, 0.00129, -0.01143, -0.00194, -0.01097],
       "bottom": [-0.01887, -0.00419, 0.00989, -0.00142, 0.00301],
@@ -19,6 +35,7 @@
     },
     "R": {
       "center": [0.6185, 0.7255],
+      "iris": [-0.016, -0.0011],
       "xRange": [-0.0592, 0.0592],
       "top": [0.01939, -0.00101, -0.00912, 0.00169, -0.0128],
       "bottom": [-0.01847, 0.00576, 0.00785, -0.00119, 0.00584],

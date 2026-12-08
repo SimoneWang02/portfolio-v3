@@ -8,7 +8,7 @@ import { rigBone, poseBone } from "./rig.js";
 import { createPacer } from "./pacer.js";
 import { rigHand, poseHand, HANDS, HAND_KEYS } from "./hands.js";
 import { spring, stepSpring } from "./spring.js";
-import { mouthFor, durationOf, paceFor, isSelfWord } from "./speech.js";
+import { visemeFor, durationOf, paceFor, isSelfWord } from "./speech.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
@@ -20,7 +20,11 @@ const faceU = {
   uBMin: { value: new THREE.Vector3() }, uBMax: { value: new THREE.Vector3(1, 1, 1) },
   uBlink: { value: 0 },  // 0 open .. 1 closed
   uMouth: { value: 0 },  // 0 closed .. 1 wide open
+  uLips: { value: 0 },   // -1 rounded and narrow ("oo") .. +1 spread wide ("ee")
+  uTeeth: { value: 0 },  // 0 .. 1: the upper teeth showing while talking
   uHappy: { value: 0 },  // 0 .. 1: eyes shut in happy arches, a toothy grin
+  uGaze: { value: new THREE.Vector2() }, // where the irises sit from their painted place (fractions of the height; + right, up)
+  uLid: { value: 0 },    // 0 .. 1: the upper lids alone lowered (they follow a downward look)
   ...lookUniforms(),     // how each material catches the light (looks.js)
 };
 
@@ -504,6 +508,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   // thinking: chin on hand, glancing from side to side with a chin tap now and then; a thought bubble
   let thinkSide = 1, nextPonder = 0, tapT = -1;
   const head = { x: spring(), y: spring(), z: spring() }; // pitch / yaw / roll
+  // the eyes: where the irises sit from their painted place (fractions of the height; + right on screen, up).
+  // They can travel GAZE.x to either side, GAZE.up and GAZE.down (the opening is much wider than it's tall).
+  const GAZE = { x: 0.02, up: 0.0065, down: 0.0075 };
+  const gaze = { x: spring(), y: spring() };
+  let gazeDrift = [0, 0], nextDrift = 0;   // the eyes' small restless shifts
+  let debugGaze = null;
   let lastYaw = 0;                   // head yaw target last frame, to blink on big gaze shifts
   const bodyYaw = spring();
   let breathPh = 0;                  // breathing / idle bob phase (slows down while asleep)
@@ -625,7 +635,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
 
   // --- face: blinking + lip flap ---
   let nextBlink = 1.5, blinkT = -1, doubleBlink = false;
-  let mouth = 0;
+  let mouth = 0, lips = 0, teeth = 0;   // the mouth's shape now (see visemeFor in speech.js)
   // seconds since mount: the sum of every frame's real step (the steps themselves are capped in update)
   const clock = new THREE.Clock();
   let now = 0;
@@ -735,7 +745,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   }
   renderer.domElement.addEventListener("click", onClick);
 
-  const lerp = THREE.MathUtils.lerp;
+  const lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp;
   let frame = 0, cssAt = 0;
 
   // mini: the container shrinks to a small draggable box (CSS animates it); the camera moves in to keep
@@ -913,15 +923,22 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // flatten the eyes as far as the lids are shut (happy eyes are fully shut from uHappy 0.35; see face.js)
     if (eyesShut) eyesShut.influences[eyesShut.index] = debugFace?.morph ?? Math.max(faceU.uBlink.value, THREE.MathUtils.smoothstep(faceU.uHappy.value, 0, 0.35));
 
-    // mouth: lip sync to the letter being "said"
-    let target = 0;
+    // mouth: lip sync to the letter being "said". The jaw pulses with each letter; the lips are slower, and
+    // start toward the next sound's shape before this one ends (as in real speech)
+    let target = 0, lipsTo = 0, teethTo = 0;
     if (speechPos < speech.length) {
       const i0 = Math.floor(speechPos), ch = speech[i0];
       speechPos += dt * paceFor(speech.length - speechPos) / durationOf(ch);
       for (let i = i0; i < Math.min(Math.floor(speechPos), speech.length); i++) onSaid(i);
-      target = mouthFor(ch) * (0.7 + 0.3 * Math.sin(Math.PI * (speechPos % 1)));
+      const said = Math.min(1, speechPos - i0), lead = THREE.MathUtils.smoothstep(said, 0.5, 1);
+      const shape = visemeFor(ch, speech[i0 + 1]), after = visemeFor(speech[i0 + 1] ?? " ", speech[i0 + 2]);
+      target = shape.open * (0.7 + 0.3 * Math.sin(Math.PI * (speechPos % 1)));
+      lipsTo = lerp(shape.lips, after.lips, lead);
+      teethTo = lerp(shape.teeth, after.teeth, 0.6 * lead);
     }
     mouth = lerp(mouth, target, 1 - Math.exp(-dt * 22));
+    lips = lerp(lips, lipsTo, 1 - Math.exp(-dt * 16));
+    teeth = lerp(teeth, teethTo, 1 - Math.exp(-dt * 20));
     // the reply's done once it's all been said
     if (mood === "talking" && talkDone && speechPos >= speech.length) {
       if (!talkEnd) talkEnd = t + 0.5;
@@ -936,6 +953,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     if (tapT >= 0) { tapT += dt; if (tapT > 0.7 || mood !== "thinking") tapT = -1; }
     thoughts.classList.toggle("on", mood === "thinking");
     faceU.uMouth.value = debugFace?.mouth ?? mouth;
+    faceU.uLips.value = debugFace?.lips ?? lips;
+    faceU.uTeeth.value = debugFace?.teeth ?? teeth;
 
     // talking nod spring
     nodVel += (-nod * 60 - nodVel * 9) * dt;
@@ -943,6 +962,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
 
     // head targets
     let tp = -pointer.y * 0.35, ty = pointer.x * 0.5, tr = 0;   // with body yaw: ~45° max toward the chat
+    const visitorP = tp, visitorY = ty;                         // the way to the pointer, whatever the head does next
     if (mood === "thinking") {          // look up and off to one side, head tilted, pondering
       tp = -0.2 + Math.sin(t * 1.3) * 0.03; ty = thinkSide * 0.3; tr = thinkSide * 0.22 + 0.06;
     } else if (mood === "talking") {    // eye contact, with the phrase's head pose; dips a little on open vowels
@@ -965,6 +985,25 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     lastYaw = ty;
     const hf = mood === "talking" ? 2 : 1.5;
     stepSpring(head.x, tp, hf, 0.6, dt); stepSpring(head.y, ty, hf, 0.6, dt); stepSpring(head.z, tr, hf, 0.6, dt);
+
+    // eyes: they aim further round than the head is heading, and get there at once; as the head catches up
+    // they settle back toward the middle. What they show is the aim less the head's turn so far.
+    // (yaws here are from facing the visitor: the body's turn, plus the head's on top of it)
+    let aimP = 1.7 * tp, aimY = 1.5 * (bodyYaw.x + ty);
+    if (enter && enter.phase !== "peek") aimY = 0;                                             // walking in: on the visitor
+    else if (mood === "thinking") { aimP = tp - 0.4; aimY = bodyYaw.x + ty + thinkSide * 0.45; } // up and off to the side
+    else if (mood === "talking") { aimP = 1.7 * 0.3 * visitorP; aimY = 1.5 * (bodyYaw.x + 0.3 * visitorY); } // on the visitor, while the head gestures
+    if (auto && t >= nextDrift) {
+      const k = mood === "idle" && !asleep ? 1 : 0.4;
+      gazeDrift = [(rand() - 0.5) * 0.007 * k, (rand() - 0.5) * 0.003 * k];
+      nextDrift = t + 0.6 + rand() * 1.8;
+    }
+    let gx = clamp(Math.sin(clamp(aimY - bodyYaw.x - head.y.x, -1.2, 1.2)) * 0.05 + (auto ? gazeDrift[0] : 0), -GAZE.x, GAZE.x);
+    let gy = clamp(-Math.sin(clamp(aimP - head.x.x, -1.2, 1.2)) * 0.03 + (auto ? gazeDrift[1] : 0), -GAZE.down, GAZE.up);
+    if (debugGaze) { gx = debugGaze[0] * GAZE.x; gy = debugGaze[1] * (debugGaze[1] > 0 ? GAZE.up : GAZE.down); }
+    stepSpring(gaze.x, gx, 9, 0.85, dt); stepSpring(gaze.y, gy, 9, 0.85, dt);
+    faceU.uGaze.value.set(gaze.x.x, gaze.y.x);
+    faceU.uLid.value = 0.2 * clamp(-gaze.y.x / GAZE.down, 0, 1);    // the upper lids follow a downward look
 
     // arms: relaxed at the sides, gesturing while talking, hand raised to the chin while thinking
     let tl = { out: 0.24, fwd: 0.06 + breath * 0.02, bend: 0.3 };
@@ -1062,7 +1101,6 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
 
     if (model) {
       const rig = model.userData.rig;
-      const clamp = THREE.MathUtils.clamp;
       // head turn split between neck (40%) and head (60%) so it bends naturally
       _e.set(clamp(head.x.x, -0.45, 0.5), clamp(head.y.x, -0.8, 0.8), clamp(head.z.x, -0.4, 0.4), "YXZ");
       _q.setFromEuler(_e);
@@ -1193,6 +1231,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   if (import.meta.env.DEV) {
     window.__chibi = {
       setMood: (m) => { mood = m; }, setFace: (f) => { debugFace = f; }, camera, renderer,
+      // hold the eyes somewhere: [x, y] from -1 to 1 (+ right on screen, up), or null to let go
+      setGaze: (g) => { debugGaze = g; },
+      viseme: visemeFor, // the mouth shape for a letter: { open, lips, teeth }, as setFace's { mouth, lips, teeth }
       fidget: startFidget, sleep: () => { lastActive = -1e3; asleep = true; }, hop, spin,
       gesture: (name) => { mood = "talking"; gesture = GESTURES[name]; nextGesture = Infinity; }, enter: startEntrance,
       wave: () => { waveT = 0; grin(1.6); },
@@ -1238,7 +1279,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         model?.traverse((o) => { if (o.isBone) out[o.name] = o.getWorldPosition(new THREE.Vector3()).toArray(); });
         return out;
       },
-      state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null }),
+      state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null,
+        // where it's looking: the pointer (-1 .. 1), the head's pitch and yaw (rad), the eyes (-1 .. 1; + right, up)
+        pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)] }),
       // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
       // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
       looks: LOOKS,
