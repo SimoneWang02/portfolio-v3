@@ -5,6 +5,8 @@
 //  - the source's joints are all still there, in the same order (new ones may only be appended)
 //  - skin weights: at most 4 per vertex, each in [0, 1], summing to 1
 //  - the expected morph targets, and the file and triangle budgets
+//  - the baked contact shading (scripts/bake-ao.mjs) is there, per vertex, and survives compression
+//  - the mesh is watertight (scripts/fill-holes.mjs): face.js no longer covers for holes near the eyes
 // usage: node scripts/verify-model.mjs <source.glb> <built.glb (before compression)> <final.glb>
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
@@ -69,17 +71,56 @@ check(!badJoint, `${badJoint} weights on joints the skin doesn't have`);
 check(JSON.stringify(morphNames(built)) === JSON.stringify(MORPHS), `morph targets ${JSON.stringify(morphNames(built))}, expected ${JSON.stringify(MORPHS)}`);
 check(bp.listTargets().length === MORPHS.length, `${bp.listTargets().length} morph targets in the primitive, expected ${MORPHS.length}`);
 
+// watertight: every edge has a triangle on each side (points compared by position: they're stored once per
+// texture patch)
+function openEdges(p) {
+  const P = p.getAttribute("POSITION"), I = p.getIndices().getArray(), el = [];
+  const ids = new Map(), weld = new Uint32Array(P.getCount());
+  for (let i = 0; i < P.getCount(); i++) {
+    P.getElement(i, el);
+    const key = el.map((v) => Math.round(v * 1e5)).join(",");
+    weld[i] = ids.get(key) ?? (ids.set(key, ids.size), ids.size - 1);
+  }
+  const sides = new Map();
+  for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = weld[I[t + e]], b = weld[I[t + (e + 1) % 3]], key = a < b ? a * 1e6 + b : b * 1e6 + a;
+    if (a !== b) sides.set(key, (sides.get(key) ?? 0) + 1);
+  }
+  let open = 0;
+  for (const count of sides.values()) if (count === 1) open++;
+  return open;
+}
+const holes = openEdges(bp);
+check(holes === 0, `the built mesh has ${holes} open edges (holes); scripts/fill-holes.mjs should have closed them`);
+
+// baked contact shading: one value per vertex, mostly open with some real shade in it
+function occlusion(p, name) {
+  const a = p.getAttribute("_AO");
+  check(a, `${name}: no baked contact shading (_AO); scripts/bake-ao.mjs must run last`);
+  if (!a) return null;
+  check(a.getCount() === p.getAttribute("POSITION").getCount() && a.getType() === "SCALAR", `${name}: _AO must be one number per vertex`);
+  let sum = 0, min = 1;
+  const el = [];
+  for (let i = 0; i < a.getCount(); i++) { a.getElement(i, el); sum += el[0]; min = Math.min(min, el[0]); }
+  const mean = sum / a.getCount();
+  check(mean > 0.6 && mean < 0.95 && min < 0.3, `${name}: _AO looks wrong (mean ${mean.toFixed(3)}, darkest ${min.toFixed(3)}; expected a mean near 0.8 and some deep shade)`);
+  return mean;
+}
+const aoBuilt = occlusion(bp, "built");
+
 // --- the compressed file the site loads ---
 const fp = prim(fin), bytes = statSync(finalPath).size, tris = triangles(fp);
 check(JSON.stringify(joints(fin)) === JSON.stringify(bj), "compression changed the joints");
 check(JSON.stringify(morphNames(fin)) === JSON.stringify(MORPHS), "compression lost the morph target names");
 const used = fin.getRoot().listExtensionsUsed().map((e) => e.extensionName);
 for (const ext of ["EXT_meshopt_compression", "EXT_texture_webp"]) check(used.includes(ext), `${finalPath} doesn't use ${ext}`);
+const aoFinal = occlusion(fp, finalPath);
+check(aoBuilt === null || aoFinal === null || Math.abs(aoBuilt - aoFinal) < 0.005, `compression changed the contact shading (mean ${aoBuilt?.toFixed(3)} -> ${aoFinal?.toFixed(3)})`);
 check(bytes <= BUDGET.bytes, `${finalPath} is ${(bytes / 1e6).toFixed(2)} MB, over the ${BUDGET.bytes / 1e6} MB budget`);
 check(tris <= BUDGET.triangles, `${tris} triangles, over the ${BUDGET.triangles} budget`);
 
 console.log(`${finalPath}: ${(bytes / 1e6).toFixed(2)} MB, ${tris} triangles, ${fp.getAttribute("POSITION").getCount()} vertices, ` +
-  `${bj.length} joints, morphs ${morphNames(fin).join(", ")}; weights sum to 1 within ${worstSum.toExponential(1)}`);
+  `${bj.length} joints, morphs ${morphNames(fin).join(", ")}; weights sum to 1 within ${worstSum.toExponential(1)}; contact shading mean ${aoFinal?.toFixed(3)}`);
 if (errors.length) {
   for (const e of errors) console.error(`FAIL: ${e}`);
   process.exit(1);

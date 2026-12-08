@@ -3,6 +3,7 @@
 // (Sliding the texture itself for a jaw drop doesn't work here: the chin's UVs are split into islands.)
 
 import L from "./face-landmarks.json";
+import { addLooks } from "./looks.js";
 
 // Face landmarks (face-landmarks.json) are fractions of the mesh's bind-pose bounding box, from its base
 // positions (x: screen left->right, y: feet->top, z: back->front); vFace below is a fragment's position in them.
@@ -32,7 +33,6 @@ const FACE_GLSL = `
   const float LIP_T = ${f(M.lipThickness)};                    // lower-lip thickness (painted lip spans ~0.610-0.618)
   // skin tone for the eyelids (linear), sampled from the texture just under the eyes
   const vec3 LID_COLOR = vec3(0.80, 0.40, 0.27);
-  const float LID_GLOW = 0.9;   // self-lit lid color through the corner cracks (see eyelid use), matched by eye
   // lip tone (linear), sampled from the painted lower lip
   const vec3 LIP_COLOR = vec3(0.77, 0.30, 0.21);
   const vec3 TEETH_COLOR = vec3(0.82, 0.80, 0.76);             // off-white: pure white glares under the key light
@@ -115,21 +115,12 @@ export function addFace(material, faceU) {
         float gate = frontGate(vFace.z);
         diffuseColor.rgb = mix(diffuseColor.rgb, HAIR_COLOR, hairUnderside(vFace, normalize(vFaceN)));
         vec2 lidMask = vec2(0.0);
-        float lidBack = 0.0, mouthIn = 0.0;
-        if (gate > 0.0 || !gl_FrontFacing) {
+        float mouthIn = 0.0;
+        if (gate > 0.0) {
+          // (the mesh used to have slivers missing along the lash lines, which showed the inside of the head
+          // once the lids were painted shut; scripts/fill-holes.mjs closes them in the model)
           vec2 l = max(eyelid(EYE_L, EYE_XR_L, TOP_L, BOT_L, LASH_L, faceAA),
                        eyelid(EYE_R, EYE_XR_R, TOP_R, BOT_R, LASH_R, faceAA)) * gate;
-          // the mesh has a hairline crack at the outer eye corners, normally hidden by the painted lash; with
-          // the lids painted shut, the inside of the head shows through it as a dark tick. Those back faces
-          // near the eyes are painted as lid and made self-lit (they sit in shadow, inside the head).
-          if (!gl_FrontFacing) {
-            float nearEye = step(-0.04, vFace.y - EYE_L.y) * step(vFace.y - EYE_L.y, 0.07) * max(
-              step(EYE_XR_L.x - 0.01, vFace.x - EYE_L.x) * step(vFace.x - EYE_L.x, EYE_XR_L.y + 0.01),
-              step(EYE_XR_R.x - 0.01, vFace.x - EYE_R.x) * step(vFace.x - EYE_R.x, EYE_XR_R.y + 0.01));
-            // (no front gate: these layers sit deeper in the head than the face surface)
-            lidBack = smoothstep(0.0, 0.2, max(uBlink, smoothstep(0.0, 0.35, uHappy))) * nearEye * step(0.5099, vFace.z);
-            l.x = max(l.x, lidBack);
-          }
           lidMask = l;
           diffuseColor.rgb = mix(diffuseColor.rgb, LID_COLOR, l.x);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.02, 0.02), l.y);
@@ -168,9 +159,6 @@ export function addFace(material, faceU) {
             diffuseColor.rgb = mix(diffuseColor.rgb, teethCol, teeth);
           }
         }`)
-      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-        totalEmissiveRadiance = mix(totalEmissiveRadiance, LID_COLOR * LID_GLOW, lidBack);
-        diffuseColor.rgb *= 1.0 - lidBack;`)
       // shut lids are matte, so the sculpted eye rim under them doesn't glint
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 1.0, max(lidMask.x, mouthIn)); // the mouth too: no glints inside`)
@@ -181,6 +169,7 @@ export function addFace(material, faceU) {
         #include <normal_fragment_maps>
         normal = normalize(mix(normal, geoNormal, max(faceRegion(vFace), lidMask.x)));
 `);
+    addLooks(shader); // how each material catches the light (looks.js)
   };
   material.needsUpdate = true;
 }

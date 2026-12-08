@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { addFace } from "./face.js";
+import { LOOKS, lookUniforms, LOOK_UNIFORM } from "./looks.js";
 import { rigBone, poseBone } from "./rig.js";
 import { createPacer } from "./pacer.js";
 import { rigHand, poseHand, HANDS, HAND_KEYS } from "./hands.js";
@@ -11,7 +12,7 @@ import { mouthFor, durationOf, paceFor, isSelfWord } from "./speech.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
-const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig, webp textures + meshopt (1.2 MB)
+const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig, webp textures + meshopt (1.3 MB)
 
 // face uniforms (driven every frame). There's only ever one chibi, so these live at module level
 // alongside the cached model whose material references them.
@@ -20,6 +21,7 @@ const faceU = {
   uBlink: { value: 0 },  // 0 open .. 1 closed
   uMouth: { value: 0 },  // 0 closed .. 1 wide open
   uHappy: { value: 0 },  // 0 .. 1: eyes shut in happy arches, a toothy grin
+  ...lookUniforms(),     // how each material catches the light (looks.js)
 };
 
 // "eyesShut" morph (scripts/eye-morph.mjs): flattens the sculpted eyes so painted-shut lids lie smooth
@@ -151,6 +153,7 @@ function loadModel() {
         const m = o.material;
         m.metalness = 0;
         m.metalnessMap = null;
+        if (o.geometry.attributes._ao) m.defines = { ...m.defines, USE_BAKED_AO: "" }; // contact shading baked into the vertices
         addFace(m, faceU);
         const k = o.morphTargetDictionary?.eyesShut;
         if (k !== undefined) eyesShut = { influences: o.morphTargetInfluences, index: k };
@@ -1236,6 +1239,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         return out;
       },
       state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null }),
+      // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
+      // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
+      looks: LOOKS,
+      setLook: (v) => { for (const [k, x] of Object.entries(v)) faceU[LOOK_UNIFORM[k]].value = x; draw(); },
       // how smoothly it's being drawn: the screen's rate, how often a frame is drawn, the spacing of the frames
       stats: () => pacer.stats(),
       // the chibi posed by the clip in the GLB at `url` (its first animation) at each of `times`, from rest:
