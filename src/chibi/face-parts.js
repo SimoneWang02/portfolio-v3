@@ -9,6 +9,7 @@ export const TARGETS = [
   "jawOpen",     // the lower lip and chin drop, the inside of the mouth opens up
   "mouthRound",  // lips drawn in toward the middle and pushed forward ("oo")
   "mouthWide",   // corners pulled out and back ("ee")
+  "mouthSmile",  // corners up and a little out, the cheeks with them: what turns an open mouth into a grin
   "teethShow",   // the upper teeth slide down from behind the lip
   "teethLower",  // the lower teeth slide up from behind theirs
 ];
@@ -64,15 +65,39 @@ export const LIP_LIFT = 0.1;      // the upper lip rises by this share of that
 export const ROUND_PART = 0.0035; // at mouthRound 1 each lip moves this far from the other
 // The teeth: two rows of separate teeth, each row tucked behind its lip (the upper one above the lip's edge,
 // the lower one below) until its target slides it out into the opening.
-export const TOOTH = 0.0088;      // the tallest upper tooth, gum line to biting edge
-export const TOOTH_LOW = 0.0064;  // the tallest lower tooth
+export const TOOTH = 0.015;       // the tallest upper tooth, gum line to biting edge (long enough to fill 4 tenths of a grin)
+export const TOOTH_LOW = 0.009;   // the tallest lower tooth
 export const TOOTH_GAP = 0.0012;  // a row fully out has its gum line this far behind its lip's edge
+export const BITE_LINE = 0.0003;  // the dark line left between the two rows when they meet
 export const TOOTH_UP = 0.004;    // at rest a row's biting edge sits this much further in still, clear of a lip that moves
 // Each row, left to right: where one tooth ends and the next begins (in 254ths of the row's width: whole
 // numbers, because that is how exactly a vertex can store its place across), and each tooth's height as a
 // share of the tallest. Second premolar, first premolar, canine, lateral incisor, central incisor, and back.
 export const TEETH = {
-  upper: { edges: [0, 21, 45, 71, 96, 127, 158, 183, 209, 233, 254], tall: [0.72, 0.8, 0.95, 0.9, 1, 1, 0.9, 0.95, 0.8, 0.72], span: 0.84 },
-  lower: { edges: [0, 32, 67, 98, 127, 156, 187, 222, 254], tall: [0.8, 0.95, 0.92, 0.9, 0.9, 0.92, 0.95, 0.8], span: 0.72 },
+  upper: { edges: [0, 21, 45, 71, 96, 127, 158, 183, 209, 233, 254], tall: [0.86, 0.93, 0.98, 1, 1, 1, 1, 0.98, 0.93, 0.86], span: 0.84 },
+  lower: { edges: [0, 32, 67, 98, 127, 156, 187, 222, 254], tall: [0.9, 0.98, 1, 1, 1, 1, 0.98, 0.9], span: 0.8 },
 };
 export const GUM = 75;            // of the way from the top of the gum (0) to the biting edge (255): where the gum line is
+
+// How far a row of teeth comes out from behind its lip (its target's weight) to cover `share` of an opening
+// `gap` high, measured from that lip's resting edge. `tall`: its longest tooth; `lipMoved`: how far its own
+// lip has pulled away from it. A row comes no further than its gum line staying behind the lip allows.
+function teethOut(share, gap, tall, lipMoved) {
+  const reach = Math.max(0, Math.min(share * gap, tall - TOOTH_GAP - lipMoved - 0.0008));
+  const k = clamp(share / 0.15, 0, 1);
+  return k * k * (3 - 2 * k) * (TOOTH_GAP + TOOTH_UP + reach) / (tall + TOOTH_UP);
+}
+// For a mouth open by jawOpen at `jaw` alone: the shares of the opening at which the two rows meet (a smile
+// full of teeth). The lower row comes as far up as it can, the upper one down to a hairline short of it.
+export function teethMeeting(jaw) {
+  const drop = jaw * OPEN, low = Math.min(TOOTH_LOW - TOOTH_GAP - 0.0008, drop / 2);
+  return { upper: (drop - low - BITE_LINE) / drop, lower: 1 };
+}
+// The weights of teethShow and teethLower for a mouth with jawOpen at `jaw` and mouthRound at `round`, where
+// the upper row should cover `upper` of the opening and the lower row `lower` of it. The upper row is fixed
+// to the skull and the lower one to the jaw, so each lip's own movement (lifting as the jaw opens, parting
+// when rounded) bares more of its row. The site and the build's checks both go through this.
+export function teethWeights(jaw, round, upper, lower) {
+  const drop = jaw * OPEN, lift = drop * LIP_LIFT + round * ROUND_PART, part = round * ROUND_PART;
+  return [teethOut(upper, drop + part, TOOTH, lift), teethOut(lower, drop + lift, TOOTH_LOW, part)];
+}

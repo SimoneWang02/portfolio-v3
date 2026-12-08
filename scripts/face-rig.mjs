@@ -14,7 +14,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import LM from "../src/chibi/face-landmarks.json" with { type: "json" };
-import { TARGETS, sealOf, PART, PART_STEP, CLOSE_OVER, ARCH_UNDER, eyeShape, OPEN, LIP_LIFT, ROUND_PART, TOOTH, TOOTH_LOW, TOOTH_GAP, TOOTH_UP, TEETH, GUM } from "../src/chibi/face-parts.js";
+import { TARGETS, sealOf, PART, PART_STEP, CLOSE_OVER, ARCH_UNDER, eyeShape, OPEN, LIP_LIFT, ROUND_PART, TOOTH, TOOTH_LOW, TOOTH_GAP, TOOTH_UP, TEETH, GUM, teethWeights } from "../src/chibi/face-parts.js";
 
 // --- sizes (fractions of the bounding box's height unless noted) ---
 const FINE = 0.0025;        // longest edge left around the eyes and lips (model units)
@@ -26,6 +26,9 @@ const RIDGE = 0.002;        // and is rounded, this much higher along its middle
 const RIDE = 0.01;          // on its way down, before it seals, the lid rides this far off the eyeball (of the depth)
 const LAP_FADE = 0.1;       // the upper lid's overlap fades out over this much of the eye's half width, at each end of the slit
 const TUCK = 0.012;         // the edge is drawn in onto the lower lid over this much of the lid above it
+const SMILE_UP = 0.0135;    // mouthSmile lifts the corners of the mouth this far,
+const SMILE_OUT = 0.06;     // moves them out by this share of their distance from the middle,
+const SMILE_BACK = 0.003;   // and back this far, round the cheek
 
 const [, , src, out] = process.argv;
 const doc = await new NodeIO().read(src);
@@ -414,6 +417,11 @@ function mouthMoves(v, x, y, z, side) {
   // rounded: squeezed toward the middle, the smile flattened, the lips a little apart and pushed forward
   o.mouthRound = [-0.42 * (x - mx) * wr, (-0.75 * (seam(x) - seam(mx)) + side * ROUND_PART * across) * wr, 0.008 * (1 - 0.4 * a2) * wr * size[1] / size[2]];
   o.mouthWide = [0.13 * (x - mx) * ww, 0.004 * a2 * ww, -0.004 * a2 * ww * size[1] / size[2]];
+  // a smile: the corners go up and a little out, the cheeks beside them too, and the middle of the lips stays.
+  // It undoes the levelling the jaw does (above) and then some, so that an open mouth can grin
+  // (less a little, so that it comes to exactly nothing in the middle and out on the cheeks)
+  const rise = Math.max(0, (a < 1 ? a * a : Math.exp(-(((a - 1) / 0.6) ** 2))) * (1 - sstep((Math.abs(d) - 0.012) / 0.05)) * gate - 0.05) / 0.95;
+  o.mouthSmile = [SMILE_OUT * (x - mx) * rise, SMILE_UP * rise, -SMILE_BACK * rise * size[1] / size[2]];
   return o;
 }
 
@@ -471,7 +479,7 @@ console.log(`  ${cols.length} columns x ${RINGS.length} rings, twice`);
   // its last tenth, where the edge is rounded off
   const VS = [0, GUM, 147, 210, 237, 246, 253, 255], EDGE = 0.1;
   const ARC = [0, 0.134, 0.5, 1];   // a rounded corner, as steps along its radius: every 30 degrees of the quarter circle
-  const THICK = 0.0016, ROUND = 0.0009;   // model units: a tooth's thickness at its sides, and how far its front swells out
+  const THICK = 0.0016, ROUND = 0.0006;   // model units: a tooth's thickness at its sides, and how far its front swells out
   const lipAt = (x) => {   // the lip line at x: its depth (model units) and how each lip's edge moves there
     let i = 0; while (i + 2 < cols.length && cols[i + 1].x < x) i++;
     const a = cols[i], b = cols[i + 1], t = clamp((x - a.x) / (b.x - a.x || 1), 0, 1);
@@ -483,11 +491,11 @@ console.log(`  ${cols.length} columns x ${RINGS.length} rings, twice`);
     // lower lip this face falls straight back to a small chin (6 thousandths of its height within 2 hundredths
     // below the lip), so the lower teeth lean back toward their roots, as real ones do, and have next to no
     // gum; behind the upper lip there is room to spare.
-    const BACK = lower ? 0.0032 : 0.0043, BOW = lower ? 0.005 : 0.007, LEAN = lower ? 0.45 : 0, GUM_TALL = lower ? 0.12 : 0.4;   // (gum: a share of the tallest tooth)
+    const BACK = lower ? 0.0032 : 0.0043, BOW = lower ? 0.005 : 0.007, LEAN = lower ? 0.45 : 0, GUM_TALL = lower ? 0.12 : 0.2;   // (gum: a share of the tallest tooth)
     const size0 = lower ? TOOTH_LOW : TOOTH, dir = lower ? 1 : -1;   // crowns stand up from the lower gum, hang down from the upper
     // each tooth: its length, its width (both as fractions of the model's height) and the radius of the two
     // rounded corners of its biting edge
-    const teeth = tall.map((share, k) => { const long = share * size0, wide = (edges[k + 1] - edges[k]) / 127 * span * hw * size[0] / size[1]; return { long, wide, corner: Math.min(0.28 * wide, 0.3 * long) }; });
+    const teeth = tall.map((share, k) => { const long = share * size0, wide = (edges[k + 1] - edges[k]) / 127 * span * hw * size[0] / size[1]; return { long, wide, corner: Math.min(0.14 * wide, 0.12 * long) }; });
     const across = [];   // the columns of points: across each tooth, close together round its corners
     teeth.forEach((tooth, k) => {
       const turn = ARC.map((a) => a * tooth.corner / tooth.wide);
@@ -588,23 +596,26 @@ for (const [name, e] of Object.entries(EYES)) {
   }
 }
 
-// The teeth stay inside the head: seen from straight ahead, in every shape the mouth makes with both rows
-// right out, no tooth may come in front of the skin (they show only through the opening between the lips).
+// The teeth stay inside the head: seen from straight ahead, in every shape the mouth makes, with each row as
+// far out as the site ever puts it, no tooth may come in front of the skin (they show only through the
+// opening between the lips).
 {
   const x0 = mx - 1.5 * hw, y0 = seam(mx) - 0.07, W = Math.ceil(3 * hw / FINE_CELL), H = Math.ceil(0.12 / FINE_CELL);
   const isSkin = (t) => !part[T[t] * 3] && !part[T[t + 1] * 3] && !part[T[t + 2] * 3];
   const isTooth = (t) => part[T[t] * 3] >= PART.teeth;
-  const shapes = { shut: {}, open: { jawOpen: 1 }, half: { jawOpen: 0.5 }, wide: { jawOpen: 0.4, mouthWide: 1 }, round: { jawOpen: 0.6, mouthRound: 1 }, grin: { jawOpen: 1, mouthWide: 1 } };
+  const shapes = { shut: {}, open: { jawOpen: 1 }, half: { jawOpen: 0.5 }, wide: { jawOpen: 0.4, mouthWide: 1 }, round: { jawOpen: 0.6, mouthRound: 1 }, smile: { mouthSmile: 1 }, grin: { jawOpen: 0.6, mouthSmile: 1 }, gape: { jawOpen: 1, mouthSmile: 1 }, laugh: { jawOpen: 1, mouthSmile: 1, mouthWide: 1 }, chat: { jawOpen: 0.8, mouthSmile: 0.6, mouthWide: 1 } };
   const CLEAR = 0.0008 / size[2];   // they keep this far behind it (0.0008 model units)
   let worst = 0;
   for (const [name, shape] of Object.entries(shapes)) for (const out of [0, 0.5, 1]) {
-    const w = { ...shape, teethShow: out, teethLower: out };
+    // (each row as far out as the site puts it to cover that share of the opening: a row never comes further than the mouth is open)
+    const [show, low] = teethWeights(shape.jawOpen ?? 0, shape.mouthRound ?? 0, out, out);
+    const w = { ...shape, teethShow: show, teethLower: low };
     const at = (v) => { const p = [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]; for (const [t, k] of Object.entries(w)) for (let i = 0; i < 3; i++) p[i] += k * delta[t][v * 3 + i]; return p.map((c, i) => (c - min[i]) / size[i]); };
     const skin = depthGrid(x0, y0, W, H, FINE_CELL, isSkin, at), teeth = depthGrid(x0, y0, W, H, FINE_CELL, isTooth, at);
     let through = 0;
     for (let j = 0; j < W * H; j++) if (teeth[j] > skin[j] - CLEAR) through++;
     worst = Math.max(worst, through);
-    if (through) console.log(`  teeth ${out ? (out < 1 ? "half out" : "out") : "in"}, mouth ${name}: ${through} cells come through the skin`);
+    if (through) console.log(`  teeth ${out ? (out < 1 ? "over half the opening" : "over all of it") : "in"}, mouth ${name}: ${through} cells come through the skin`);
   }
   if (worst) throw new Error("face-rig: the teeth come through the skin");
   console.log(`  teeth: behind the skin in all ${Object.keys(shapes).length} mouth shapes, in and out`);
@@ -622,7 +633,10 @@ function normalsOf(pos) {
   for (let w = 0; w < acc.length; w += 3) { const l = Math.hypot(acc[w], acc[w + 1], acc[w + 2]); if (l > 1e-12) { acc[w] /= l; acc[w + 1] /= l; acc[w + 2] /= l; } }
   return acc;
 }
-const CORRECTS = { eyesSeal: "eyesBlink" };   // a target that only ever goes on top of another
+// A target that only ever goes on top of another. Its normals are how the surface turns between that other
+// shape and the two together, so that both at once give the surface's true direction. (Two targets that each
+// carried the whole turn from rest would turn the same skin twice: the corners of a grin shaded in streaks.)
+const CORRECTS = { eyesSeal: "eyesBlink", mouthSmile: "jawOpen" };
 const posed = (name) => { const d = delta[name], p = new Float64Array(n * 3); for (let i = 0; i < p.length; i++) p[i] = P[i] + d[i]; return p; };
 const atRest = normalsOf(P);
 // the added parts have no shape at rest: the pocket takes its normals from the open mouth, the teeth from themselves

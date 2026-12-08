@@ -62,7 +62,7 @@ Setup on a new machine:
   - the morph targets: their names, that each has normals, and that each moves as far after compression as before;
   - that the mesh is watertight at rest, that a blink opens the lid slits, and that an open mouth opens nothing (the inside is a closed pocket);
   - that the part ids (`_PART`), the triangle count and the baked shading survive compression;
-  - the budget (1.75 MB, 125k triangles). Today: 1.71 MB, 123,776 triangles, 81,843 vertices, 65 joints, 8 morph targets.
+  - the budget (1.75 MB, 125k triangles). Today: 1.74 MB (5 KB under the budget), 123,776 triangles, 81,843 vertices, 65 joints, 9 morph targets.
 - The face rig stage runs its own checks while it builds and fails the build if one doesn't hold: see "Face rig" under "Things worth knowing".
 - It rebuilds the committed GLB byte for byte (none of the stages uses random numbers). `sharp` is pinned to exactly 0.35.5 because a newer one encodes the WebP textures differently.
 
@@ -151,7 +151,7 @@ Setup on a new machine:
   - splits the triangles round the eyes and lips until no edge is longer than 0.0025 (the chibi is 0.98 tall);
   - cuts a slit under each upper lash line, above each lower lid and along the lips;
   - adds the inside of the mouth (a roof and a floor with the tongue, shut flat at rest) and two rows of teeth;
-  - writes eight morph targets with normals (`TARGETS` in face-parts.js) and a `_PART` attribute saying what each vertex belongs to and where it is in its part.
+  - writes nine morph targets with normals (`TARGETS` in face-parts.js) and a `_PART` attribute saying what each vertex belongs to and where it is in its part.
 - face-parts.js holds everything the build and the site must agree on: target names, part ids, the slit lines (`eyeShape`), the mouth's sizes and each tooth's place.
 - **The shader and the mesh must agree to the last digit on where a slit runs.** The shader decides which side of a slit a fragment is on from the same formula the build cut along. Vertices the cut snapped to were up to 0.0003 of the height off the line, which showed as a hairline of eye white along the lash. They are now moved exactly onto it.
 - **Lids:**
@@ -163,21 +163,28 @@ Setup on a new machine:
   - the skin that stretches behind a moved lid, in one flat skin colour (`LID_COLOR`, measured from the texture). The texture there stretches, and a paler band painted just above the lash line smeared into a patch;
   - the strip under the lash line that the lid takes down with it, as more lash. Not at the eye's two ends: where the line turns down round the outer corner, that strip was a dark spike hanging from the lash;
   - the tips of the eye past the slits, as lid, once the eye is shut.
-- **Mouth:** the lower lip and chin drop with `jawOpen` (the corners come down and in a little, so the opening is flat on top and round underneath), `mouthRound` squeezes the lips toward the middle and pushes them forward, `mouthWide` pulls the corners out and back. A grin is the jaw open, the mouth wide and the upper teeth out, with the happy eyes.
+- **Mouth:** the lower lip and chin drop with `jawOpen` (the corners come down and in a little, so the opening is flat on top and round underneath), `mouthRound` squeezes the lips toward the middle and pushes them forward, `mouthWide` pulls the corners out and back, `mouthSmile` turns them up.
+- **The grin** (`GRIN` in createChibi.js) is a smile full of teeth, with the happy eyes: the jaw opens 6 tenths of the way, `mouthSmile` turns the corners up, the lower row comes up as far as it can and the upper row comes down to meet it, a hairline short (`teethMeeting` in face-parts.js works the shares out from the teeth's sizes).
+  - Also tried, and passed over for it (2026-12-08): the jaw fully open on the tongue with the upper teeth filling 4 tenths of the opening. It read as a laugh. In the recipe's terms: `{ jaw: 1, smile: 1, upper: 0.34, lower: 0 }`.
+- The grin's first version (jaw open plus `mouthWide`) read as a grimace, for two measurable reasons:
+  - `jawOpen` drops the mouth's corners by a third of the opening, which is right for speech and flattens a smile exactly when it should be biggest. `mouthSmile` lifts the corners 0.0135 of the height (and the cheeks beside them a little), which undoes that and leaves them higher than at rest. It is its own target because `mouthWide` also shapes "e", "i" and "s": more lift there would make every such sound a smile.
+  - The teeth were a thin strip: a row stops where its gum line would show, and a tooth 0.0088 tall could cover only 15% of a grin. The upper teeth are now 0.015 tall and the lower ones 0.009 (they were 0.0064, which left a pink band between the rows of a full-teeth smile). The taller lower row still passes the check against the receding chin.
+- **Two targets on the same skin, and its normals:** where a vertex moves far, a target's normal is the posed surface's own direction, replacing the model's. Two such targets at once (the jaw and the smile, at the corners of a grin) turned the same skin twice and it shaded in streaks. `mouthSmile` is therefore built as a correction on top of `jawOpen` (`CORRECTS` in face-rig.mjs, as `eyesSeal` is on `eyesBlink`): its normals are the difference between the open mouth and the open, smiling one.
 - **Teeth:**
   - Ten upper and eight lower, each one rounded across its front, with rounded corners and a rounded biting edge, and a groove where it meets the next. The shader colours them by where a point is in its row (enamel, the line between two teeth, gum).
-  - Each row moves in one piece: the upper is fixed to the skull, the lower drops with the jaw. A row is hidden above the roof of the mouth (or below its floor) until its target slides it out, and `teethOut` in createChibi.js works out how far from the share of the opening it should cover.
+  - They are styled as one clean band: each row nearly level from end to end, small corners, a shallow groove and a faint line between two teeth. At the page's size a row reads as one white shape; the separate teeth show up close.
+  - Each row moves in one piece: the upper is fixed to the skull, the lower drops with the jaw. A row is hidden above the roof of the mouth (or below its floor) until its target slides it out, and `teethWeights` in face-parts.js works out how far from the share of the opening it should cover. A row never comes further out than the mouth is open.
   - The rows do narrow with rounded lips. Rounded lips squeeze in further than the face is deep at the corners, so a rigid row came through the cheeks.
   - Under the lower lip this face falls straight back to a small chin (0.006 of the height within 0.02 below the lip). Upright lower teeth came through the skin there, so they lean back toward their roots, as real ones do, and have next to no gum.
   - The floor of the mouth stays flat for its first stretch behind the lip, a gutter for the lower teeth to stand in. The tongue rises behind it.
 - **Checks the stage runs** (it throws if one fails):
   - with the lids shut, none of the eyeball shows (blink and happy);
   - at every tenth of the way down, the eyeball comes through at most 3% of a blinking lid (it is 1.7%, at the very start, by a hair's depth) and at most 8% of a happy one (it is 6%, by 0.002 of the depth, and only on the way: nothing holds the happy eyes part-way);
-  - in six mouth shapes, with the teeth in, half out and right out, no tooth comes within 0.0008 of the skin from behind.
+  - in ten mouth shapes (among them the grin, a spoken sound on a grin, and a full laugh), with each row in, over half the opening and over all of it, no tooth comes within 0.0008 of the skin from behind. The rows are put where the site would put them (`teethWeights`, shared with createChibi.js), not simply right out: teeth taller than a small opening would fail a test the site can never reach.
 - **gltf-transform traps:**
   - Its `sparse` step turns a mostly-zero custom attribute into a sparse accessor, which read back as garbage after meshopt. Part ids are stored as `(id + 1) * 50`, so no element is zero, and verify-model checks the attribute isn't sparse.
   - Quantization rescales positions (by about 1.92 here), so how far a target moves a vertex has to be compared as a fraction of the mesh's height.
-- **Cost:** the file went from 1.27 MB to 1.71 MB (about 165 KB for the finer mesh round the eyes and lips, the rest for the targets and the teeth). On the GPU, three keeps every target's positions and normals in one float texture: about 21 MB for 8 targets on 82k vertices. Fine on a laptop; one more reason for the lite model (Phase 3). Each further target (the brows, Phase 5) adds about 2.6 MB.
+- **Cost:** the file went from 1.27 MB to 1.74 MB (about 165 KB for the finer mesh round the eyes and lips, the rest for the targets and the teeth; `mouthSmile` and the taller teeth are about 40 KB of that). A target costs less where it moves nothing at all, so `mouthSmile` is cut to exactly zero in the middle of the lips and out on the cheeks. On the GPU, three keeps every target's positions and normals in one float texture, sized by the number of targets (no limit of 8): about 24 MB for 9 targets on 82k vertices. Fine on a laptop; one more reason for the lite model (Phase 3). Each further target (the brows, Phase 5) adds about 2.6 MB.
 - Measured from the texture, for the painted lid skin: skin round the eyes is (0.80, 0.40, 0.25) in linear colour with roughness 0.44-0.45; a paler band sits 0.001-0.006 of the height above the lash line.
 
 **Hands and shoulders**
@@ -224,7 +231,8 @@ Setup on a new machine:
 - **Thinking and looking down:** the lids are part-way down, as lids, with the eye still showing under them.
 - **Happy eyes (the wave, a high five, a compliment):** both lids meet in an arch.
 - **Mouth:** it opens for real. The lower lip and chin drop, the lips round for "o" and "u" and spread for "e" and "i", and inside there is a dark mouth, a tongue and teeth. Before, the open mouth was painted on the closed face.
-- **Teeth:** ten upper and eight lower, each one shaped. The upper row shows in a grin and in most open sounds; both rows show for "s", "z", "t", "d", "sh", "ch" and "i".
+- **Teeth:** ten upper and eight lower, each one shaped, styled as a clean white band. The upper row shows in a grin and in most open sounds; both rows show for "s", "z", "t", "d", "sh", "ch" and "i".
+- **Grin (the wave, a high five, a spin):** a smile full of teeth: the corners turn up and the two rows meet.
 - **Walking in:** it now looks where it's going and turns its eyes to the visitor just before it turns to face them.
 - To see them: `npm run dev`, open `/chibi-lab.html?live`, press the "face" camera button, then the buttons under "Hold the face" and "Hold a mouth shape", or "think, then answer" to watch it talk.
 - Phase 2's painted lids and painted mouth are gone from the shader. Its eyes (the redrawn iris and the gaze) and its mouth shapes per sound are kept.

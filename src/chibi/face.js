@@ -58,7 +58,7 @@ const FACE_GLSL = `
   const float SKIN_ROUGH = 0.45;
   // lip tone (linear), sampled from the painted lower lip
   const vec3 LIP_COLOR = vec3(0.77, 0.30, 0.21);
-  const vec3 TEETH_COLOR = vec3(0.82, 0.80, 0.76);             // off-white: pure white glares under the key light
+  const vec3 TEETH_COLOR = vec3(0.90, 0.89, 0.86);             // off-white: pure white glares under the key light
   const vec3 GUM_COLOR = vec3(0.62, 0.17, 0.19);
   // the teeth (face-parts.js): where each one ends across its row (of 254), and where the gum line is between
   // the top of the gum and the biting edge (of 255)
@@ -75,7 +75,7 @@ const FACE_GLSL = `
     }
     return q;
   }
-  const vec3 MOUTH_DARK = vec3(0.05, 0.008, 0.012), MOUTH_DEEP = vec3(0.16, 0.025, 0.035);
+  const vec3 MOUTH_DARK = vec3(0.13, 0.012, 0.025), MOUTH_DEEP = vec3(0.20, 0.03, 0.045);
   const vec3 TONGUE_TOP = vec3(0.62, 0.14, 0.16), TONGUE_BASE = vec3(0.36, 0.06, 0.08);
   // hair tone (linear). Tripo projected the texture from the front, so the hidden undersides of the
   // fringe (and the inner sides of the hair at the temples) got skin painted on them; those faces are
@@ -226,7 +226,7 @@ export function addFace(material, faceU) {
               float tu = across / 0.66;
               float reach = 0.36 + 0.64 * sqrt(max(1.0 - tu * tu, 0.0));
               float tongue = smoothstep(0.24, 0.36, depth) * (1.0 - smoothstep(reach - 0.08, reach, depth)) * step(abs(tu), 1.0);
-              vec3 flesh = mix(TONGUE_BASE, TONGUE_TOP, smoothstep(0.0, 0.3, reach - depth));     // darker round its rim
+              vec3 flesh = mix(TONGUE_BASE, TONGUE_TOP, smoothstep(0.0, 0.3, reach - depth) * smoothstep(0.3, 0.5, depth));   // darker round its rim, and down its front (what shows between two rows of teeth that meet)
               flesh *= 1.0 - 0.14 * (1.0 - smoothstep(0.0, 0.07, abs(across))) * smoothstep(0.4, 0.7, depth);   // the groove down its middle
               c = mix(ground, flesh, tongue);
               c *= mix(0.5, 1.0, smoothstep(0.0, 0.5, uMouth));   // a mouth barely open is dark inside
@@ -240,9 +240,9 @@ export function addFace(material, faceU) {
               float crown = (v - GUM_LINE) / (255.0 - GUM_LINE);   // 0 at the gum line .. 1 at the biting edge
               // enamel: in the lip's shade near the gum, and a soft dark line where it meets the next tooth,
               // which fades toward the biting edge (there the two teeth's rounded corners part for real)
-              vec3 enamel = TEETH_COLOR * mix(0.7, 1.0, smoothstep(-0.1, 0.5, crown));
+              vec3 enamel = TEETH_COLOR * mix(0.78, 1.0, smoothstep(0.05, 0.45, crown));
               float line = 1.0 - smoothstep(0.0, max(1.1, 1.2 * partAA.x), join);
-              enamel *= 1.0 - mix(0.4, 0.15, saturate(crown)) * line;
+              enamel *= 1.0 - mix(0.16, 0.07, saturate(crown)) * line;
               c = mix(enamel, GUM_COLOR * mix(0.75, 1.0, smoothstep(0.0, 0.8 * gumEnd, v)), gum);
               mouthRough = mix(0.22, 0.5, gum);
             }

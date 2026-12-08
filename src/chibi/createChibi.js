@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { addFace } from "./face.js";
-import { TARGETS, sealOf, OPEN as JAW_DROP, LIP_LIFT, ROUND_PART, TOOTH, TOOTH_LOW, TOOTH_GAP, TOOTH_UP } from "./face-parts.js";
+import { TARGETS, sealOf, teethWeights, teethMeeting } from "./face-parts.js";
 import { LOOKS, lookUniforms, LOOK_UNIFORM } from "./looks.js";
 import { rigBone, poseBone } from "./rig.js";
 import { createPacer } from "./pacer.js";
@@ -30,16 +30,11 @@ const faceU = {
 // the face's morph targets (scripts/face-rig.mjs; names in face-parts.js): the mesh's influences, and each
 // target's place in them
 let faceRig = null; // { influences, at: { eyesBlink: 0, ... } }
-// how the mouth uses them: the jaw's share of its full drop for the widest spoken sound and for a grin, and
-// how far a grin pulls the corners out and shows the top teeth
-const JAW_TALK = 0.8, JAW_GRIN = 1.0, GRIN_WIDE = 1.0, GRIN_TEETH = 0.3;
-// How far a row of teeth comes out from behind its lip (its target's weight) to cover `share` of an opening
-// `gap` high, measured from that lip's resting edge. `tall`: its longest tooth; `lipMoved`: how far its own
-// lip has pulled away from it. A row comes no further than its gum line staying behind the lip allows.
-function teethOut(share, gap, tall, lipMoved) {
-  const reach = Math.max(0, Math.min(share * gap, tall - TOOTH_GAP - lipMoved - 0.0008));
-  return THREE.MathUtils.smoothstep(share, 0, 0.15) * (TOOTH_GAP + TOOTH_UP + reach) / (tall + TOOTH_UP);
-}
+// how the mouth uses them: the jaw's share of its full drop for the widest spoken sound
+const JAW_TALK = 0.8;
+// A grin is a smile full of teeth: how far the jaw opens for it, how far the corners turn up, and the share
+// of the opening each row of teeth fills (the two rows meet, with a hairline between them)
+const GRIN = { jaw: 0.6, smile: 0.85, ...teethMeeting(0.6) };
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -1027,17 +1022,15 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       w[at.eyesHappy] = happy;
       w[at.eyesBlink] = Math.max(lidsDown, lookDown) * (1 - happy);
       w[at.eyesSeal] = sealOf(w[at.eyesBlink]);
-      // mouth: the jaw by how open the sound is, the lips rounded or spread; a grin is an open, wide mouth
-      // with the top teeth showing
+      // mouth: the jaw by how open the sound is, the lips rounded or spread. A grin (see GRIN) is the mouth
+      // part open with its corners turned up (mouthSmile) and full of teeth; a sound spoken through one keeps the smile
       const open = debugFace?.mouth ?? mouth, shape = debugFace?.lips ?? lips;
-      const jaw = w[at.jawOpen] = Math.max(JAW_TALK * open, JAW_GRIN * happy);
+      const jaw = w[at.jawOpen] = Math.max(JAW_TALK * open, GRIN.jaw * happy);
       const round = w[at.mouthRound] = Math.max(-shape, 0) * (1 - happy);
-      w[at.mouthWide] = lerp(Math.max(shape, 0), GRIN_WIDE, happy);
-      // teeth: each row covers its share of the opening. The upper row is fixed to the skull and the lower
-      // one to the jaw, so each lip's own movement (lifting as the jaw opens, parting when rounded) bares more
-      const drop = jaw * JAW_DROP, lift = drop * LIP_LIFT + round * ROUND_PART, part = round * ROUND_PART;
-      w[at.teethShow] = teethOut(Math.max(debugFace?.teeth ?? teeth, GRIN_TEETH * happy), drop + part, TOOTH, lift);
-      w[at.teethLower] = teethOut((debugFace?.lower ?? lowTeeth) * (1 - happy), drop + lift, TOOTH_LOW, part);
+      w[at.mouthWide] = Math.max(shape, 0) * (1 - happy);
+      w[at.mouthSmile] = GRIN.smile * happy;
+      // teeth: each row covers its share of the opening
+      [w[at.teethShow], w[at.teethLower]] = teethWeights(jaw, round, Math.max(debugFace?.teeth ?? teeth, GRIN.upper * happy), Math.max((debugFace?.lower ?? lowTeeth) * (1 - happy), GRIN.lower * happy));
       faceU.uBlink.value = w[at.eyesBlink]; faceU.uHappy.value = w[at.eyesHappy]; faceU.uMouth.value = w[at.jawOpen];
     }
 
