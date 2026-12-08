@@ -3,6 +3,9 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { addFace } from "./face.js";
+import { rigBone, poseBone } from "./rig.js";
+import { createPacer } from "./pacer.js";
+import { rigHand, poseHand, HANDS, HAND_KEYS } from "./hands.js";
 import { spring, stepSpring } from "./spring.js";
 import { mouthFor, durationOf, paceFor, isSelfWord } from "./speech.js";
 import { restFrames, bindClip } from "./clips.js";
@@ -24,17 +27,6 @@ let eyesShut = null; // { influences, index }
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
-// Bones are posed with rotations expressed in the model's own frame (x: screen right, y: up, z: toward
-// the camera), so the code doesn't depend on each Mixamo bone's local axes.
-// bone.quaternion = parent⁻¹ · q · parent · rest, where `parent` is the parent's rest orientation in model space.
-function rigBone(model, name) {
-  const bone = model.getObjectByName(name);
-  if (!bone) throw new Error(`model is missing bone ${name}`);
-  const p = bone.parent.getWorldQuaternion(new THREE.Quaternion());
-  return { bone, rest: bone.quaternion.clone(), p, pInv: p.clone().invert() };
-}
-function poseBone(r, q) { r.bone.quaternion.copy(r.pInv).multiply(q).multiply(r.p).multiply(r.rest); }
-
 // orientation of a hand frame: fingers along `f`, palm facing `n`
 const _m = new THREE.Matrix4(), _f = new THREE.Vector3(), _n = new THREE.Vector3(), _s = new THREE.Vector3();
 function handFrame(f, n, out) {
@@ -44,16 +36,19 @@ function handFrame(f, n, out) {
 }
 
 function rigArm(model, side) {
+  const clav = rigBone(model, `mixamorig${side}Shoulder`); // collarbone: lifts and pushes the shoulder itself
   const arm = rigBone(model, `mixamorig${side}Arm`), fore = rigBone(model, `mixamorig${side}ForeArm`);
   const hand = rigBone(model, `mixamorig${side}Hand`);
   const a = arm.bone.getWorldPosition(new THREE.Vector3()), b = fore.bone.getWorldPosition(new THREE.Vector3());
   const dir = b.clone().sub(a).normalize();             // rest (A-pose) upper-arm direction
   const h = hand.bone.getWorldPosition(new THREE.Vector3());
   const foreDir = h.clone().sub(b).normalize();           // rest forearm direction
+  const fingers = rigHand(model, side);
   return {
-    arm, fore, hand, dir, foreDir,
+    clav, clavQ: new THREE.Quaternion(), // clavQ: the collarbone's current turn (model space; see poseShoulder)
+    arm, fore, hand, dir, foreDir, fingers,
     handRest: hand.bone.getWorldQuaternion(new THREE.Quaternion()),          // model space
-    palmRestInv: handFrame(foreDir, new THREE.Vector3(0, -1, 0), new THREE.Quaternion()).invert(), // fingers along the forearm, palm down
+    palmRestInv: handFrame(fingers.axis, fingers.palm, new THREE.Quaternion()).invert(), // the hand's own frame at rest: which way its fingers point and its palm faces
     len: a.distanceTo(b) + b.distanceTo(h),             // shoulder -> wrist
     sign: Math.sign(dir.x),                             // +1: arm on the screen-right side
     elbowAxis: new THREE.Vector3().crossVectors(dir, Z).normalize(), // +angle bends the forearm forward
@@ -194,13 +189,25 @@ function loadModel() {
 // scratch objects for posing
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
+// shoulder pose: the collarbone turns to `lift` the shoulder joint (1: a full shrug) and `push` it forward
+// (-1: pulled back). Call before poseArm, which reads the turn.
+const SHOULDER_LIFT = 0.3, SHOULDER_PUSH = 0.25; // rad at lift / push = 1
+function poseShoulder(a, lift, push) {
+  a.clavQ.setFromAxisAngle(Z, a.sign * lift * SHOULDER_LIFT).multiply(_q.setFromAxisAngle(Y, -a.sign * push * SHOULDER_PUSH));
+  poseBone(a.clav, a.clavQ);
+}
+
 // arm pose: `out` = angle from straight down (outward), `fwd` = raise forward, `bend` = elbow bend (forward),
-// `curl` = elbow bend in the screen plane (+ swings the forearm up/in toward the head), `twist` = forearm roll (radians)
+// `curl` = elbow bend in the screen plane (+ swings the forearm outward and up: toward the head when the arm is
+// raised; - swings a hanging arm's forearm in across the body), `twist` = forearm roll (radians)
+// (poses may also carry the shoulder's `lift` and `push`, see poseShoulder)
 function poseArm(a, { out, fwd, bend, curl = 0, twist = 0 }) {
   _v.set(a.sign * Math.sin(out), -Math.cos(out), 0);
   _q.setFromUnitVectors(a.dir, _v);                    // lower from the A-pose
   _q2.setFromAxisAngle(X, -fwd);                       // then swing forward
-  poseBone(a.arm, _q2.multiply(_q));
+  // the collarbone's turn is taken back out, so the arm points where the pose says however the shoulder is
+  // held: lifting a shoulder moves the arm's root, without swinging the whole arm
+  poseBone(a.arm, _q2.multiply(_q).premultiply(_q3.copy(a.clavQ).invert()));
   _q.setFromAxisAngle(Z, curl * a.sign)
     .multiply(_q2.setFromAxisAngle(a.elbowAxis, bend))
     .multiply(_q3.setFromAxisAngle(a.foreDir, twist * a.sign));
@@ -211,14 +218,21 @@ function poseArm(a, { out, fwd, bend, curl = 0, twist = 0 }) {
 // (fwd + bend ~1.6 holds the forearm level, at about waist height)
 const REST = { out: 0.3, fwd: 0.2, bend: 0.5 };
 const LOW = { out: 0.26, fwd: 0.15, bend: 0.45 };
+// (`twist` rolls the forearm: - turns the palm up; `hand`: the fingers' pose, one of HANDS in hands.js,
+// relaxed if not given)
+const EXPLAIN = { out: 0.35, fwd: 0.45, bend: 1.15, twist: -1.1, push: 0.5, hand: "offer" };              // palm up, offering the point
+const OPEN = { out: 0.85, fwd: 0.35, bend: 0.9, twist: -0.9, lift: 0.25, push: -0.3, hand: "open" };      // palms forward and up
+const PRESENT = { out: 0.2, fwd: 0.5, bend: 1.1, twist: -0.8, push: 0.6, hand: "offer" };                 // palms toward each other, half up
+const SHRUG = { out: 0.75, fwd: 0.25, bend: 1.3, twist: -1.3, lift: 1, hand: "open" };                    // palms up
 const GESTURES = {
   rest: [REST, REST],
-  explainL: [{ out: 0.35, fwd: 0.45, bend: 1.15 }, LOW],                                  // one hand out, explaining
-  explainR: [LOW, { out: 0.35, fwd: 0.45, bend: 1.15 }],
-  open: [{ out: 0.85, fwd: 0.35, bend: 0.9 }, { out: 0.85, fwd: 0.35, bend: 0.9 }],       // arms open wide
-  present: [{ out: 0.2, fwd: 0.5, bend: 1.1 }, { out: 0.2, fwd: 0.5, bend: 1.1 }],        // both hands forward
-  chest: [{ out: -0.05, fwd: 0.35, bend: 1.85 }, LOW],                                    // hand on chest: "I", "my"
-  shrug: [{ out: 0.75, fwd: 0.25, bend: 1.3 }, { out: 0.75, fwd: 0.25, bend: 1.3 }],       // on a question
+  explainL: [EXPLAIN, LOW],                                           // one hand out, explaining
+  explainR: [LOW, EXPLAIN],
+  open: [OPEN, OPEN],                                                 // arms open wide, chest out
+  present: [PRESENT, PRESENT],                                        // both hands forward
+  // hand on the chest, palm to it ("I", "my"): the forearm swung up across the body
+  chest: [{ out: 0.45, fwd: 0.4, bend: 0.8, curl: -2.3, twist: 0.9, lift: 0.2, push: 0.4, hand: "flat" }, LOW],
+  shrug: [SHRUG, SHRUG],                                              // on a question: shoulders up
 };
 const TALK_GESTURES = ["explainL", "explainR", "open", "present", "rest"];
 
@@ -426,6 +440,16 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   loadModel().then((m) => {
     if (disposed) return;
     model = m;
+    // sharper textures where a surface is seen at a slant (the sides of the head, the sleeves). 8x is as far
+    // as it shows; set before the first draw, so the textures are only uploaded once.
+    const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const key of ["map", "normalMap", "roughnessMap"]) {
+        const tex = o.material[key];
+        if (tex && tex.anisotropy !== aniso) { tex.anisotropy = aniso; tex.needsUpdate = true; }
+      }
+    });
     body.add(model);
     onLoaded?.();
     if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
@@ -483,6 +507,14 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   // arm poses (screen-left / screen-right) and their joint velocities
   const armL = { out: 0.3, fwd: 0, bend: 0.2, curl: 0, twist: 0 }, armR = { ...armL };
   const armLv = { out: 0, fwd: 0, bend: 0, curl: 0, twist: 0 }, armRv = { ...armLv };
+  // shoulders (screen-left / screen-right): lift and push, see poseShoulder
+  const shL = { lift: spring(), push: spring() }, shR = { lift: spring(), push: spring() };
+  // fingers (screen-left / screen-right hand): a spring per value of the hand's pose (hands.js), and their
+  // current values
+  const newHand = () => Object.fromEntries(HAND_KEYS.map((k) => [k, spring(HANDS.relaxed[k] ?? 0)]));
+  const handL = newHand(), handR = newHand(), handLx = { ...HANDS.relaxed, sway: 0 }, handRx = { ...handLx };
+  // a kick to the four fingers: + curls them for a moment, - flicks them open
+  const flick = (hand, v) => { for (const k of ["index", "middle", "ring", "pinky"]) hand[k].v += v; };
 
   // idle fidgets, a few seconds after the visitor goes still: glance around, tilt the head
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -530,11 +562,13 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   // the palm sits just above the wrist once the hand is turned fingers-up
   const palmCenter = (arm) => arm.hand.bone.getWorldPosition(_v).add(_v2.set(0, 0.07, 0));
   // search arm poses (held forward, toward the screen) for the one whose hand lands nearest `px`
+  const SLAP = { lift: 0.15, push: 1, hand: "five" }; // the shoulder goes into a high five, the hand flat out
   function aimAt(arm, px) {
     let best = null, bestD = Infinity;
+    poseShoulder(arm, SLAP.lift, SLAP.push); // where the shoulder will be by then
     for (let out = -0.3; out <= 1.51; out += 0.15) {
       for (let fwd = 0.5; fwd <= 2.31; fwd += 0.15) {
-        const pose = { out, fwd, bend: 0.5 };
+        const pose = { out, fwd, bend: 0.5, ...SLAP };
         poseArm(arm, pose);  // overwritten by this frame's real pose below
         const d = toPx(palmCenter(arm), _px2).distanceTo(px);
         if (d < bestD) { bestD = d; best = pose; }
@@ -623,6 +657,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         gesture = g; nextGesture = t + 1 + rand() * 1.2;
       } else if (rand() < 0.35) {                      // a beat: flick the gesturing hand on the word
         (beatArm === "left" ? armLv : armRv).bend += 1.4; nudge(0.25);
+        flick(beatArm === "left" ? handL : handR, -4);  // the fingers flick open with it
       }
     }
   }
@@ -768,6 +803,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         squash.v += 1.5 * hopPower;                                // spring out of the crouch
         head.x.v -= 0.8 * hopPower;                                // the big head lags: tips back
         armLv.out += 2.5 * hopPower; armRv.out += 2.5 * hopPower;  // arms fling out
+        shL.lift.v += 5 * hopPower; shR.lift.v += 5 * hopPower;    // and the shoulders jump up with them
+        flick(handL, -4 * hopPower); flick(handR, -4 * hopPower);  // fingers splay
       }
     } else if (hopPhase === 2) {
       hopV -= GRAVITY * dt; hopY += hopV * dt;
@@ -776,6 +813,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         const impact = Math.min(-hopV, 4);
         hopY = 0; hopPhase = 0;
         squash.v -= 0.6 * impact;                                  // squash, then jiggle back
+        shL.lift.v -= 1.2 * impact; shR.lift.v -= 1.2 * impact;    // shoulders drop on landing, and bounce back
+        flick(handL, 1.5 * impact); flick(handR, 1.5 * impact);    // fingers clench a little
         head.x.v += 0.5 * impact;                                  // head bobs forward
         if (nextHop) { const p = nextHop; nextHop = 0; hop(p); }
       }
@@ -932,10 +971,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       beatArm = gesture[0].fwd > gesture[1].fwd ? "left" : "right";   // beats go to the more raised hand
     } else if (mood === "thinking") {
       const tap = tapT >= 0 ? Math.sin(tapT * 28) * 0.12 * Math.sin(Math.PI * tapT / 0.7) : 0;
-      tl = { out: -0.15, fwd: 0.75, bend: 2.3 + tap };                // hand up at the chin (tapping it)
+      tl = { out: -0.15, fwd: 0.75, bend: 2.3 + tap, lift: 0.55, push: 0.4, hand: "chin" }; // hand up at the chin (tapping it), that shoulder hunched
       tr2 = { out: 0.15, fwd: 0.25, bend: 0.9 };                      // other arm relaxed, a little bent
     } else if (sleepK > 0.5) {
-      tl = tr2 = { out: 0.14, fwd: 0.1, bend: 0.15 };                 // arms hang limp
+      tl = tr2 = { out: 0.14, fwd: 0.1, bend: 0.15, hand: "limp" };   // arms hang limp
     }
     // walking: each arm swings against the leg on its side, elbows relaxed and bent, folding up on the
     // forward swing and opening on the back swing a beat behind the shoulder (the forearm trails)
@@ -952,6 +991,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     let gestS = armS, gestArm = null;
     if (mood === "thinking" && model) { gestArm = model.userData.rig.left; gestS = [4, 0.5]; }
+    if (debugArm?.left) tl = debugArm.left;
+    if (debugArm?.right) tr2 = debugArm.right;
     // pointer cursor wherever a click does something (high five or spin). Only re-checked after the cursor
     // moves, at most ~10x a second, one pick at a time.
     if (model && cursorMoved && !picking && t - hoverAt > 0.1) {
@@ -965,12 +1006,13 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       fiveT += dt;
       let pose = null, spr = [2.2, 0.7];
       const hit = fiveHit0;
-      if (fiveT < 0.45) pose = { out: hit.out + 0.15, fwd: hit.fwd - 0.5, bend: 1.9 };   // wind up: hand back by the ear
-      else if (fiveT < 0.8) { pose = hit; spr = [5, 0.45]; }                            // slap: palm onto the cursor
-      else if (fiveT < 1.15) pose = { out: hit.out, fwd: hit.fwd - 0.1, bend: 0.7 };   // hold
+      if (fiveT < 0.45) pose = { out: hit.out + 0.15, fwd: hit.fwd - 0.5, bend: 1.9, lift: 0.5, push: -0.8 }; // wind up: hand back by the ear, shoulder drawn back
+      else if (fiveT < 0.8) { pose = hit; spr = [5, 0.45]; }                            // slap: palm onto the cursor, the shoulder behind it
+      else if (fiveT < 1.15) pose = { out: hit.out, fwd: hit.fwd - 0.1, bend: 0.7, push: 0.5, hand: "open" }; // hold
       else fiveT = -1;                                                                                  // drop
       if (!fiveHit && fiveT > 0.55) {
         fiveHit = true; grin(1.4); hop(0.3); nudge(1.2);
+        flick(fiveArm === model.userData.rig.left ? handL : handR, -9); // the fingers are pushed back on impact
         burst(toPx(palmCenter(fiveArm), _px));
       }
       if (pose) {
@@ -990,7 +1032,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         const w = waveT - W0, ph = w * 12.5;                         // ~2 waves a second
         const env = waveT < W0 ? 0 : Math.min(1, w / 0.25, (W1 - w - W0) / 0.3 + 1); // ease in / out
         const sw = Math.sin(ph) * Math.max(0, env);
-        tr2 = { out: 1.65 + Math.sin(ph + 0.4) * 0.04 * env, fwd: 0.3, bend: 0.25, curl: 1.2 + sw * 0.35 };
+        tr2 = { out: 1.65 + Math.sin(ph + 0.4) * 0.04 * env, fwd: 0.3, bend: 0.25, curl: 1.2 + sw * 0.35, lift: 0.8, // (an arm that high takes the shoulder up with it)
+          hand: "open", sway: Math.cos(ph - 0.8) * 0.3 * Math.max(0, env) };  // the fingers drag behind the hand's rocking
         palmTilt = -0.1 - Math.sin(ph - 0.8) * 0.5 * Math.max(0, env); // fingers upright, rocking behind the forearm
         gestArm = model.userData.rig.right; gestS = waveT < W0 ? [2.5, 0.75] : [4.5, 0.8];
       } else {
@@ -1002,6 +1045,17 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     palmW = lerp(palmW, fiveT >= 0 || waveT >= 0 ? 1 : 0, 1 - Math.exp(-dt * 8));
     const sl = model && gestArm === model.userData.rig.left ? gestS : armS, sr = model && gestArm === model.userData.rig.right ? gestS : armS;
     springPose(armL, armLv, tl, sl[0], sl[1], dt); springPose(armR, armRv, tr2, sr[0], sr[1], dt);
+    // shoulders: whatever the arm's pose asks, rising a touch with each breath; slumped forward asleep
+    const shBase = breath * 0.06 * (1 - sleepK) - 0.3 * sleepK;
+    for (const [sh, target, spr] of [[shL, tl, sl], [shR, tr2, sr]]) {
+      stepSpring(sh.lift, (target.lift ?? 0) + shBase, Math.max(2.5, spr[0]), 0.6, dt);
+      stepSpring(sh.push, (target.push ?? 0) + 0.35 * sleepK, Math.max(2.5, spr[0]), 0.7, dt);
+    }
+    // fingers: toward the pose's hand shape, a little springy
+    for (const [hand, now, target] of [[handL, handLx, tl], [handR, handRx, tr2]]) {
+      const want = HANDS[target.hand] ?? HANDS.relaxed;
+      for (const k of HAND_KEYS) now[k] = stepSpring(hand[k], k === "sway" ? target.sway ?? 0 : want[k], 5, 0.6, dt);
+    }
 
     if (model) {
       const rig = model.userData.rig;
@@ -1025,6 +1079,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         poseBone(lg.knee, _q.setFromAxisAngle(X, knee));
         poseBone(lg.foot, _q.setFromAxisAngle(X, hip - knee + toes));
       });
+      const dl = debugShoulder?.left, dr = debugShoulder?.right;
+      poseShoulder(rig.left, dl?.lift ?? shL.lift.x, dl?.push ?? shL.push.x);
+      poseShoulder(rig.right, dr?.lift ?? shR.lift.x, dr?.push ?? shR.push.x);
       poseArm(rig.left, armL);
       poseArm(rig.right, armR);
       rig.left.hand.bone.quaternion.copy(rig.left.hand.rest); rig.right.hand.bone.quaternion.copy(rig.right.hand.rest);
@@ -1033,6 +1090,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         model.worldToLocal(_v.copy(camera.position)).sub(model.worldToLocal(palmArm.hand.bone.getWorldPosition(_v2))).normalize();
         aimPalm(model, palmArm, _v, palmW, palmTilt);
       }
+      poseHand(rig.left.fingers, debugHand?.left ?? handLx);
+      poseHand(rig.right.fingers, debugHand?.right ?? handRx);
     }
 
     // body follows pointer a little; sways while thinking
@@ -1091,25 +1150,28 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
   }
 
-  // lab camera: `dist` from the chibi, looking straight at height `y` (and `x`); without `dist`, the site's framing
+  // lab camera: `dist` from the chibi, looking straight at height `y` (and `x`); with `at`, looking at that bone
+  // instead (x and y then offset from it); `pitch` raises the camera to look down on it (rad; - looks up from
+  // below); without `dist`, the site's framing
   function viewCamera() {
     if (debugView.dist === undefined) return;
-    const x = debugView.x ?? 0, y = debugView.y ?? 1.05;
-    camera.position.set(x, y, debugView.dist);
-    camera.lookAt(x, y, 0);
+    let x = debugView.x ?? 0, y = debugView.y ?? 1.05, z = 0;
+    const bone = debugView.at && model?.getObjectByName(debugView.at);
+    if (bone) { bone.getWorldPosition(_v); x = _v.x + (debugView.x ?? 0); y = _v.y + (debugView.y ?? 0); z = _v.z; }
+    const pitch = debugView.pitch ?? 0;
+    camera.position.set(x, y + debugView.dist * Math.sin(pitch), z + debugView.dist * Math.cos(pitch));
+    camera.lookAt(x, y, z);
     camera.updateMatrixWorld();
   }
 
   function draw() { renderer.render(scene, camera); }
   function animate() { update(clock.getDelta()); draw(); }
-  // every other refresh on 120 Hz+ screens (ProMotion Macs, many phones): twice the drawing for no visible
-  // gain. Up to 100 Hz every refresh is drawn (a 90 Hz phone halved would only get 45 fps). The animation
-  // runs on elapsed time, so skipped screen refreshes just mean bigger steps.
-  let lastFrameAt = -Infinity, paused = lab;
+  // which screen refreshes get drawn: all of them up to ~165 Hz, unless the device can't keep up (see pacer.js)
+  const pacer = createPacer();
+  let paused = lab;
   function tick(ts) {
     frame = requestAnimationFrame(tick);
-    if (paused || ts - lastFrameAt < 9.5) return;
-    lastFrameAt = ts;
+    if (paused || !pacer.frame(ts)) return;
     animate();
   }
 
@@ -1124,7 +1186,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   resizeObserver.observe(container);
 
   // dev-only handle for poking at poses from the console / test scripts
-  let debugFace = null;
+  let debugFace = null, debugShoulder = null, debugHand = null, debugArm = null;
   if (import.meta.env.DEV) {
     window.__chibi = {
       setMood: (m) => { mood = m; }, setFace: (f) => { debugFace = f; }, camera, renderer,
@@ -1146,7 +1208,18 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       auto: (on) => { auto = on; if (!on) { blinkT = -1; fidget = null; } },
       skipEntrance: () => { if (enter) endEntrance(); tagS.x = 1; tagS.v = 0; bodyYaw.x = bodyYaw.v = 0; },
       setPointer: (x, y) => { pointer.set(x, y); },
-      // { yaw: turntable (rad), dist / x / y: camera distance and the point it looks at, noTag: hide the name tag };
+      // hold a shoulder ("left" / "right" on screen) at { lift, push }, whatever the chibi is doing; null lets go
+      setShoulder: (side, v) => { debugShoulder = { ...debugShoulder, [side]: v }; },
+      // hold an arm in a pose (see poseArm; it may name a `hand` and carry the shoulder's `lift` / `push`)
+      setArm: (side, pose) => { debugArm = { ...debugArm, [side]: pose }; },
+      // hold a hand's fingers in one of HANDS (by name) or at given values (missing ones 0: as modelled)
+      setFingers: (side, v) => {
+        const pose = typeof v === "string" ? HANDS[v] : v && { ...Object.fromEntries(HAND_KEYS.map((k) => [k, 0])), ...v };
+        debugHand = { ...debugHand, [side]: pose };
+      },
+      hands: Object.keys(HANDS),
+      // { yaw: turntable (rad), dist / x / y: camera distance and the point it looks at, at: a bone's name to look
+      // at instead (x / y then offset from it), pitch: camera raised to look down (rad), noTag: hide the name tag };
       // null for the site's view.
       // Applies to the current pose without advancing time, and redraws.
       view: (v) => {
@@ -1163,6 +1236,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         return out;
       },
       state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null }),
+      // how smoothly it's being drawn: the screen's rate, how often a frame is drawn, the spacing of the frames
+      stats: () => pacer.stats(),
       // the chibi posed by the clip in the GLB at `url` (its first animation) at each of `times`, from rest:
       // { t: { bone: position in the model's own frame (the GLB's scene space) } } (scripts/clip-proof.mjs)
       testClip: async (url, times) => {

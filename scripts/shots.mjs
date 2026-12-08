@@ -2,11 +2,13 @@
 // seeded randomness, auto blinks/fidgets/sleep off) in headless Chromium with software GL (SwiftShader, so the
 // pixels don't depend on the GPU), and composes the shots into a labelled grid, diffed against a baseline.
 //
-// usage: node scripts/shots.mjs <list> [--baseline] [--tag name] [--only label,label]
+// usage: node scripts/shots.mjs <list> [--baseline] [--tag name] [--against tag] [--only label,label]
 //   <list>       scripts/shots/<list>.mjs (see baseline.mjs for the format)
 //   --baseline   save this run as the list's baseline (what later runs are diffed against)
 //   --tag        name for this run's folder (default: the git commit, "+" if the tree has changes)
-// output: .cache/shots/<list>/<tag>/grid.png (+ diff.png and report.json when a baseline exists)
+//   --against    diff against that saved run instead of the baseline
+// output: .cache/shots/<list>/<tag>/grid.png, and when there's a run to diff against: diff.png (what changed, in
+// red), compare.png (before | after, for the shots that changed) and report.json
 import sharp from "sharp";
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync, cpSync } from "node:fs";
@@ -15,8 +17,8 @@ import { pathToFileURL } from "node:url";
 import { startLab } from "./lab.mjs";
 
 const args = process.argv.slice(2);
-const listName = args.find((a) => !a.startsWith("--") && !args[args.indexOf(a) - 1]?.match(/^--(tag|only)$/));
-if (!listName) { console.error("usage: node scripts/shots.mjs <list> [--baseline] [--tag name] [--only a,b]"); process.exit(1); }
+const listName = args.find((a) => !a.startsWith("--") && !args[args.indexOf(a) - 1]?.match(/^--(tag|only|against)$/));
+if (!listName) { console.error("usage: node scripts/shots.mjs <list> [--baseline] [--tag name] [--against tag] [--only a,b]"); process.exit(1); }
 const opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
 const only = opt("only")?.split(",");
 const list = (await import(pathToFileURL(resolve(`scripts/shots/${listName}.mjs`)))).default;
@@ -24,6 +26,8 @@ const list = (await import(pathToFileURL(resolve(`scripts/shots/${listName}.mjs`
 const git = (c) => { try { return execSync(`git ${c}`, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return ""; } };
 const tag = opt("tag") ?? (git("rev-parse --short HEAD") + (git("status --porcelain") ? "+" : ""));
 const root = join(".cache/shots", listName), outDir = join(root, tag), baseDir = join(root, "baseline");
+const against = opt("against") ?? "baseline", againstDir = join(root, against);
+if (opt("against") && !existsSync(againstDir)) { console.error(`no saved run ${againstDir}`); process.exit(1); }
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(join(outDir, "cells"), { recursive: true });
 
@@ -96,15 +100,15 @@ async function grid(images, file) {
 await grid(cells.map((c) => ({ ...c, input: c.file })), join(outDir, "grid.png"));
 console.log(`grid: ${join(outDir, "grid.png")}`);
 
-// diff against the baseline: per cell, how many pixels changed and by how much, plus a heatmap grid
+// diff against the baseline (or --against): per cell, how many pixels changed and by how much, plus a heatmap grid
 if (args.includes("--baseline")) {
   rmSync(baseDir, { recursive: true, force: true });
   cpSync(outDir, baseDir, { recursive: true });
   console.log(`saved as the baseline: ${baseDir}`);
-} else if (existsSync(baseDir)) {
-  const report = [], heat = [];
+} else if (existsSync(againstDir) && againstDir !== outDir) {
+  const report = [], heat = [], pairs = [];
   for (const c of cells) {
-    const bf = join(baseDir, "cells", c.file.split("/").pop());
+    const bf = join(againstDir, "cells", c.file.split("/").pop());
     if (!existsSync(bf)) { report.push({ cell: c.label, status: "new" }); continue; }
     const [a, b] = await Promise.all([c.file, bf].map((f) => sharp(f).removeAlpha().raw().toBuffer()));
     const out = Buffer.alloc(W * H * 3, 255);
@@ -119,11 +123,26 @@ if (args.includes("--baseline")) {
     }
     report.push({ cell: c.label, changedPx: changed, maxDiff: max });
     heat.push({ ...c, input: await sharp(out, { raw: { width: W, height: H, channels: 3 } }).png().toBuffer() });
+    if (changed) pairs.push({ before: bf, after: c.file });
   }
   await grid(heat, join(outDir, "diff.png"));
   writeFileSync(join(outDir, "report.json"), JSON.stringify(report, null, 2));
   const moved = report.filter((r) => r.changedPx || r.status);
-  console.log(moved.length ? `differs from the baseline in ${moved.length} of ${report.length} shots:` : "identical to the baseline (no pixel off by more than 2/255)");
+  console.log(moved.length ? `differs from ${against} in ${moved.length} of ${report.length} shots:` : `identical to ${against} (no pixel off by more than 2/255)`);
   for (const r of moved) console.log(`  ${r.cell}: ${r.status ?? `${r.changedPx} px changed, max ${r.maxDiff}/255`}`);
   console.log(`diff: ${join(outDir, "diff.png")}`);
+  // compare.png: each changed shot as before | after, two pairs to a row
+  if (pairs.length) {
+    const PER_ROW = Math.min(2, pairs.length), GAP = 24, pairW = 2 * W + GAP;
+    const tagSvg = (text) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="22">
+      <rect width="${text.length * 8 + 14}" height="22" fill="#1e1b4b"/><text x="7" y="15" font-family="monospace" font-size="13" fill="#fff">${text}</text></svg>`);
+    const parts = pairs.flatMap((p, i) => {
+      const left = (i % PER_ROW) * pairW, top = Math.floor(i / PER_ROW) * H;
+      return [{ input: p.before, left, top }, { input: p.after, left: left + W, top },
+        { input: tagSvg("before"), left, top: top + H - 22 }, { input: tagSvg("after"), left: left + W, top: top + H - 22 }];
+    });
+    await sharp({ create: { width: PER_ROW * pairW - GAP, height: Math.ceil(pairs.length / PER_ROW) * H, channels: 3, background: "#ffffff" } })
+      .composite(parts).png().toFile(join(outDir, "compare.png"));
+    console.log(`before | after: ${join(outDir, "compare.png")}`);
+  }
 }

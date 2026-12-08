@@ -9,15 +9,15 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | Phase | What | State |
 | --- | --- | --- |
 | 0 | Tooling and safety net | **Done (2026-12-04)** |
-| 1 | Smoother frames, sharper textures, fingers and shoulders | Next |
-| 2 | Eyes that move (gaze), mouth shapes per sound (visemes) | To do |
+| 1 | Smoother frames, sharper textures, fingers and shoulders | **Done (2026-12-07)** |
+| 2 | Eyes that move (gaze), mouth shapes per sound (visemes) | Next |
 | 3 | Model fixes, a lite model for phones, per-material looks | To do |
 | 4 | Hair and hood bounce | To do |
 | 5 | Brows and facial expressions | To do |
 | 6 | Blender clips and the laptop | To do; needs the Mixamo clips below |
 | 7 | Update the site copy that describes the chibi | To do |
 
-Nothing on the site looks or moves differently yet. Phase 0 only added tools and refactors, and screenshot diffs show the refactors render the same as before.
+Phase 0 only added tools and refactors (screenshot diffs show the refactors render the same as before). Phase 1 is the first visible change: see "Phase 1" under "Finished phases" below.
 
 ## To do by hand: Mixamo clips (needed for Phase 6 only)
 
@@ -27,20 +27,28 @@ Nothing on the site looks or moves differently yet. Phase 0 only added tools and
 4. Download as FBX Binary, **Without Skin**, 60 fps, keyframe reduction none.
 5. Put the files in `models-src/mixamo/`. It's gitignored: Mixamo's terms cover using the motion in a project, not sharing the raw files, and this repo is public.
 
-## Tools from Phase 0
+## Tools
 
 Setup on a new machine:
 
 - Chromium for the screenshots: `npx playwright-core install chromium-headless-shell` (or point `$CHROMIUM` at one).
 - Blender: unpack a Linux build from blender.org into `~/opt/` (5.2.5 is at `~/opt/blender-5.2.5-linux-x64`), or set `$BLENDER`. No install or sudo needed.
 
-### Screenshot tests: `npm run shots -- <list> [--baseline] [--tag name] [--only a,b]`
+### Screenshot tests: `npm run shots -- <list> [--baseline] [--tag name] [--against tag] [--only a,b]`
 
 - Plays scripted poses on `chibi-lab.html` in headless Chromium with software GL (SwiftShader), so the pixels don't depend on the GPU.
-- `scripts/shots/baseline.mjs` has 15 states (idle, blink, happy, mouth open, talking, thinking, wave, high five, hop crouch and apex, spin, sleep, explain, shrug, chest), each from 2-3 views: 34 shots, about 55 s.
-- Output: `.cache/shots/<list>/<tag>/grid.png`, plus `diff.png` and `report.json` against `.cache/shots/<list>/baseline/`. A pixel counts as changed past 2/255.
+- Three lists in `scripts/shots/`:
+  - `baseline.mjs`: 15 states (idle, blink, happy, mouth open, talking, thinking, wave, high five, hop crouch and apex, spin, sleep, explain, shrug, chest), each from 2-3 views. 34 shots, about 55 s.
+  - `hands.mjs`: the hands and shoulders up close in the states that use them. 27 shots, about 40 s.
+  - `fingers.mjs`: every hand shape on both hands (back, palm, edge-on), a curl sweep, and fingers curled far from their neighbours. 110 shots, about 80 s.
+- Output: `.cache/shots/<list>/<tag>/grid.png`. Against `.cache/shots/<list>/baseline/` (or the run named by `--against`) it also writes `diff.png` (what changed, in red), `compare.png` (before | after for each changed shot) and `report.json`. A pixel counts as changed past 2/255.
 - Repeat runs are byte-identical. Any diff is a real change.
 - `.cache` isn't committed. On a new machine, make the baseline from the commit you want to compare against: `npm run shots -- baseline --baseline`.
+
+### Frame pacing check: `npm run pacer-check`
+
+- Runs `src/chibi/pacer.js` against 16 simulated screens and devices: 60 to 360 Hz, jittery timestamps, a device that can't keep up, a short hiccup, a hidden tab, busy then free.
+- It can't measure real smoothness. For that, see "Checking each phase".
 
 ### Model build: `npm run optimize-model`
 
@@ -63,11 +71,14 @@ Setup on a new machine:
 ### The lab page: `chibi-lab.html`
 
 - Dev only (`npm run dev`, then `/chibi-lab.html`; add `?live` to run in real time with the entrance).
+- With `?live` it shows a panel of buttons for every state, gesture, hand shape and a few camera views. This is the way to see gestures without the chat (which needs the backend running).
 - `createChibi(el, { lab: true })` stops time until a script moves it. `window.__chibi` drives it:
   - `seed(n)` and `auto(false)` (no blinks, fidgets or dozing off on their own)
   - `skipEntrance()`, `step(seconds, fps)`, `pause(on)`
-  - `view({ yaw, dist, y, noTag })`: turntable and camera
+  - `view({ yaw, dist, y, at, pitch, noTag })`: turntable and camera. `at` is a bone's name to look at; `pitch` raises the camera to look down on it.
+  - `setArm(side, pose)`, `setShoulder(side, { lift, push })`, `setFingers(side, shape or values)`: hold an arm, shoulder or hand in a pose whatever the chibi is doing (`side` is "left" or "right" on screen; `null` lets go)
   - `setPointer`, `probe`, `state`, `capture`, `testClip(url, times)`
+  - `stats()`: the screen's measured rate and how the drawn frames were spaced (also on the site in dev)
 - `scripts/lab.mjs` starts Vite and Chromium for the scripts.
 
 ## Things worth knowing
@@ -83,6 +94,17 @@ Setup on a new machine:
 - The face shader works in the mesh's bind-pose bounding box. That box is now computed from the base positions only: three's `computeBoundingBox()` also stretches it over every morph target, so adding a brow morph would have shifted every face landmark. The face's z thresholds were remapped to the new box (`z_new = 1.037803 * z_old - 0.008953`, taken from the shipped GLB), so it renders the same.
 - Face landmarks (eye centers, mouth) live in `src/chibi/face-landmarks.json`, shared by `face.js` and the Node scripts.
 - `vFace` is taken before morphs are applied, so the lids, mouth and (later) eye decal stay on the painted texture while morphs move the mesh under them, as a UV would.
+
+**Hands and shoulders**
+
+- The arm on the screen's left is the model's Right bones (`rig.left`), and the other way round.
+- Each finger has 3 weighted joints (the 4th bone is an unweighted tip). Neighbouring fingers share a little skin past the knuckles (15-20 triangles per pair). It stretches cleanly: index out of a fist, a peace sign and one finger curled alone all hold up (`npm run shots -- fingers`), so the code sets no limit between neighbours.
+- The modelled hand is already open and a little splayed, so curl 0 means open. Its palm faces about 22° away from "fingers along the forearm, palm down", which the palm-facing code (`aimPalm`) used to assume. It now uses the hand's measured frame (`axis` and `palm` from `rigHand`).
+- The model's two hands aren't exact mirrors: as modelled, some joint angles differ by up to 10° between left and right. The poses still match (finger joints within 1°), because each hand's axes are measured from its own bones.
+- `poseArm` takes the collarbone's turn back out of the upper arm. Lifting a shoulder moves the arm's root, and the arm keeps pointing where its pose says. With the shoulders held at zero, every baseline shot is identical to before.
+- A fully lifted shoulder (0.3 rad) doesn't pinch the hood or neck from the front, back or 3/4.
+- `curl` in an arm pose swings a hanging arm's forearm outward. The hand-on-chest pose uses a negative curl to bring it across the body.
+- High five: the palm lands 6-25 px from the click (at 480×600), the same as before Phase 1. A finer aim search didn't change it, so the search grid isn't what limits it. Not looked into further.
 
 **Clips (`src/chibi/clips.js`)**
 
@@ -105,21 +127,39 @@ Setup on a new machine:
 
 ## What the baseline shows (what the next phases fix)
 
-- Fingers are straight in every pose, including the wave, high five and shrug (Phase 1).
 - The pupils always look straight ahead, even while thinking (Phase 2).
 - The mouth only opens and closes, with no shapes per sound (Phase 2).
 - Hair and hood are rigid in hops and spins (Phase 4).
 - The brows never move (Phase 5).
 
-## Remaining phases
+## Finished phases
 
 ### Phase 1: smoothness, hands and shoulders (code only)
 
-- **Frame pacing:** `tick()` skips every other refresh on screens above 105 Hz, so 120 Hz screens get 60 fps and spins judder. Draw every refresh, and halve only after missed frames. Add `__chibi.stats()` (frame-interval histogram, dropped frames) to measure it in real Chrome.
-- **Texture filtering:** give the model's color, normal and roughness maps the renderer's max anisotropy (today only the name tag has it).
-- **Hands:** `rigHand(model, side)` next to `rigArm`, giving curl and spread per finger (10 numbers per hand), sprung like the rest of the pose. Presets: relaxed, open, point, fist, wave, five, chin tap.
-- **Shoulders:** pose the clavicles (lift, forward) before the arms. Add `fingers` and `clav` to `GESTURES`; retune shrug, wave and the high five wind-up.
-- **Risks:** finger weights bleeding when curled, a flipped thumb axis on one side, the hood pinching when a shoulder lifts.
+- **Frame pacing (`src/chibi/pacer.js`):**
+  - Measures the screen's refresh rate and draws every refresh up to about 165 Hz. A 120 Hz screen now gets 120 frames a second; it got 60 before.
+  - Faster screens are drawn every 2nd or 3rd refresh (240 Hz and 360 Hz both get 120).
+  - If a fast screen's device keeps missing refreshes (over 10% of the last 90 frames), it drops to every other refresh. It retries the full rate after 15 s, doubling the wait each time a retry fails (4 min at most).
+  - Screens at 105 Hz or below are drawn as before.
+- **Texture filtering:** 8x anisotropic filtering on the color, normal and roughness maps. On this model it's barely visible: 1-px differences along edges.
+- **Shoulders:** the collarbones lift and push forward or back (`poseShoulder`), sprung like the arms. Arm poses carry `lift` and `push`. They also rise a touch with each breath, jump on a hop's takeoff, drop on landing and slump asleep.
+- **Hands (`src/chibi/hands.js`):** a hand pose is 8 numbers (curl per finger, spread, thumb across the palm, sideways sway), each on a 5 Hz spring. Arm poses name a shape with `hand`:
+
+  | Shape | Used for |
+  | --- | --- |
+  | relaxed | idle, walking, anything that names none |
+  | offer | explaining, presenting |
+  | open | wave, shrug, arms wide, holding the high five |
+  | five | the high five's slap (flat and spread) |
+  | flat | hand on the chest |
+  | chin | thinking (a loose fist under the chin) |
+  | limp | asleep |
+  | fist, point | not used yet |
+
+- **Small motions:** the fingers trail the hand in the wave, flick open on a talking beat, bend back when the high five lands, and splay then clench through a hop.
+- **Gestures retuned:** the forearm now rolls (`twist`) so the palms turn up in the shrug and the explaining hand, and face each other when presenting. The hand on the chest now lies across it with the palm to it; it used to be held up in front, edge-on.
+
+## Remaining phases
 
 ### Phase 2: gaze and visemes
 
@@ -168,5 +208,6 @@ Setup on a new machine:
 
 - `npm run optimize-model` (it ends with verify-model) and `npm run build`.
 - `npm run shots -- baseline`: states that shouldn't change must show no diff; the changed ones get reviewed by eye.
-- After Phase 1, compare `__chibi.stats()` before and after in real Chrome with the GPU on, and check by eye on a 120 Hz screen.
+- `npm run pacer-check` and `npm run clip-proof`.
+- Smoothness needs a real screen: `npm run dev`, open the site in Chrome with the GPU on, spin and hop the chibi for 10 s, then run `__chibi.stats()` in the console. On a 120 Hz screen `screenHz` should read about 120 with `drawEvery: 1`, and nearly all of `msBetweenDraws` should fall in `7-10`.
 - At the end, a full pass on the real site with `npm run dev`: entrance, chat with the preset chips (thinking, laptop, talking, aha), compliment and dance, idle, stretch, sleep and wake, high five, phone size.

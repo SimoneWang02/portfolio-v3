@@ -5,7 +5,7 @@ const body = (yaw) => ({ yaw, dist: 5.2, y: 1.15 });
 const face = (yaw) => ({ yaw, dist: 2, y: 1.45, noTag: true });
 
 // stage pixel of model-space point (x, y, z), for aiming a high five (c.camera.position is just a handy Vector3)
-const px = `(c, x, y, z) => { const v = c.camera.position.clone().set(x, y, z).project(c.camera);
+export const px = `(c, x, y, z) => { const v = c.camera.position.clone().set(x, y, z).project(c.camera);
   return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }`;
 
 export default {

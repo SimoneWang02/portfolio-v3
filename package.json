@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "optimize-model": "node scripts/build-model.mjs",
     "shots": "node scripts/shots.mjs",
-    "clip-proof": "node scripts/clip-proof.mjs"
+    "clip-proof": "node scripts/clip-proof.mjs",
+    "pacer-check": "node scripts/pacer-check.mjs"
   },
   "dependencies": {
     "react": "^19.3.0",
