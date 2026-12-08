@@ -3,6 +3,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { addFace } from "./face.js";
+import { TARGETS, sealOf, OPEN as JAW_DROP, LIP_LIFT, ROUND_PART, TOOTH, TOOTH_LOW, TOOTH_GAP, TOOTH_UP } from "./face-parts.js";
 import { LOOKS, lookUniforms, LOOK_UNIFORM } from "./looks.js";
 import { rigBone, poseBone } from "./rig.js";
 import { createPacer } from "./pacer.js";
@@ -12,24 +13,33 @@ import { visemeFor, durationOf, paceFor, isSelfWord } from "./speech.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
-const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig, webp textures + meshopt (1.3 MB)
+const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.6 MB)
 
 // face uniforms (driven every frame). There's only ever one chibi, so these live at module level
 // alongside the cached model whose material references them.
 const faceU = {
   uBMin: { value: new THREE.Vector3() }, uBMax: { value: new THREE.Vector3(1, 1, 1) },
-  uBlink: { value: 0 },  // 0 open .. 1 closed
-  uMouth: { value: 0 },  // 0 closed .. 1 wide open
-  uLips: { value: 0 },   // -1 rounded and narrow ("oo") .. +1 spread wide ("ee")
-  uTeeth: { value: 0 },  // 0 .. 1: the upper teeth showing while talking
-  uHappy: { value: 0 },  // 0 .. 1: eyes shut in happy arches, a toothy grin
+  // how far three of the face's morph targets are applied (the shader paints along with them; see face.js)
+  uBlink: { value: 0 },  // eyesBlink: the upper lids down
+  uHappy: { value: 0 },  // eyesHappy: both lids meeting in an arch
+  uMouth: { value: 0 },  // jawOpen
   uGaze: { value: new THREE.Vector2() }, // where the irises sit from their painted place (fractions of the height; + right, up)
-  uLid: { value: 0 },    // 0 .. 1: the upper lids alone lowered (they follow a downward look)
   ...lookUniforms(),     // how each material catches the light (looks.js)
 };
 
-// "eyesShut" morph (scripts/eye-morph.mjs): flattens the sculpted eyes so painted-shut lids lie smooth
-let eyesShut = null; // { influences, index }
+// the face's morph targets (scripts/face-rig.mjs; names in face-parts.js): the mesh's influences, and each
+// target's place in them
+let faceRig = null; // { influences, at: { eyesBlink: 0, ... } }
+// how the mouth uses them: the jaw's share of its full drop for the widest spoken sound and for a grin, and
+// how far a grin pulls the corners out and shows the top teeth
+const JAW_TALK = 0.8, JAW_GRIN = 1.0, GRIN_WIDE = 1.0, GRIN_TEETH = 0.3;
+// How far a row of teeth comes out from behind its lip (its target's weight) to cover `share` of an opening
+// `gap` high, measured from that lip's resting edge. `tall`: its longest tooth; `lipMoved`: how far its own
+// lip has pulled away from it. A row comes no further than its gum line staying behind the lip allows.
+function teethOut(share, gap, tall, lipMoved) {
+  const reach = Math.max(0, Math.min(share * gap, tall - TOOTH_GAP - lipMoved - 0.0008));
+  return THREE.MathUtils.smoothstep(share, 0, 0.15) * (TOOTH_GAP + TOOTH_UP + reach) / (tall + TOOTH_UP);
+}
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -158,9 +168,10 @@ function loadModel() {
         m.metalness = 0;
         m.metalnessMap = null;
         if (o.geometry.attributes._ao) m.defines = { ...m.defines, USE_BAKED_AO: "" }; // contact shading baked into the vertices
+        if (o.geometry.attributes._part) m.defines = { ...m.defines, USE_FACE_PARTS: "" }; // the inside of the mouth is marked
         addFace(m, faceU);
-        const k = o.morphTargetDictionary?.eyesShut;
-        if (k !== undefined) eyesShut = { influences: o.morphTargetInfluences, index: k };
+        const d = o.morphTargetDictionary;
+        if (d && TARGETS.every((name) => name in d)) faceRig = { influences: o.morphTargetInfluences, at: d };
       });
       model.userData.rest = restFrames(model); // every bone's rest pose, for clips (clips.js)
       const arms = [rigArm(model, "Left"), rigArm(model, "Right")];
@@ -299,7 +310,7 @@ const PEEK = {
   tilt: [[0, 0], [1.85, 0], [2.25, -0.2], [2.7, -0.14]],                  // curious head tilt
 };
 const PEEK_OUT = 2.7, PEEK_YAW = 0.35;  // when it steps out; body turned a little toward the middle meanwhile
-const WALK_YAW = 1.05;  // 3/4 profile while walking, the head turned to keep an eye on the visitor
+const WALK_YAW = 1.05;  // 3/4 profile while walking, looking where it's going until it's nearly there
 const WALK_V = 1.45, WALK_ACC = 3.2, WALK_DEC = 1.4, CADENCE = 2.1; // units/s, units/s², cycles/s at full speed
 const STANCE = 0.6;     // fraction of the walk cycle a foot is planted
 
@@ -635,7 +646,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
 
   // --- face: blinking + lip flap ---
   let nextBlink = 1.5, blinkT = -1, doubleBlink = false;
-  let mouth = 0, lips = 0, teeth = 0;   // the mouth's shape now (see visemeFor in speech.js)
+  let mouth = 0, lips = 0, teeth = 0, lowTeeth = 0;   // the mouth's shape now (see visemeFor in speech.js)
   // seconds since mount: the sum of every frame's real step (the steps themselves are capped in update)
   const clock = new THREE.Clock();
   let now = 0;
@@ -917,15 +928,13 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       }
     }
     // thinking: eyes half-lidded while pondering
-    faceU.uBlink.value = debugFace?.blink ?? Math.max(blink, mood === "thinking" ? 0.3 : 0, sleepK);
+    const lidsDown = debugFace?.blink ?? Math.max(blink, mood === "thinking" ? 0.3 : 0, sleepK);
     grinK = lerp(grinK, t < grinUntil ? (mood === "idle" ? 1 : mood === "talking" ? 0.6 : 0) : 0, 1 - Math.exp(-dt * 12));
-    faceU.uHappy.value = debugFace?.happy ?? grinK * (1 - sleepK);
-    // flatten the eyes as far as the lids are shut (happy eyes are fully shut from uHappy 0.35; see face.js)
-    if (eyesShut) eyesShut.influences[eyesShut.index] = debugFace?.morph ?? Math.max(faceU.uBlink.value, THREE.MathUtils.smoothstep(faceU.uHappy.value, 0, 0.35));
+    const happy = debugFace?.happy ?? grinK * (1 - sleepK);   // eyes shut in happy arches, and a toothy grin
 
     // mouth: lip sync to the letter being "said". The jaw pulses with each letter; the lips are slower, and
     // start toward the next sound's shape before this one ends (as in real speech)
-    let target = 0, lipsTo = 0, teethTo = 0;
+    let target = 0, lipsTo = 0, teethTo = 0, lowTeethTo = 0;
     if (speechPos < speech.length) {
       const i0 = Math.floor(speechPos), ch = speech[i0];
       speechPos += dt * paceFor(speech.length - speechPos) / durationOf(ch);
@@ -935,10 +944,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       target = shape.open * (0.7 + 0.3 * Math.sin(Math.PI * (speechPos % 1)));
       lipsTo = lerp(shape.lips, after.lips, lead);
       teethTo = lerp(shape.teeth, after.teeth, 0.6 * lead);
+      lowTeethTo = lerp(shape.lower, after.lower, 0.6 * lead);
     }
     mouth = lerp(mouth, target, 1 - Math.exp(-dt * 22));
     lips = lerp(lips, lipsTo, 1 - Math.exp(-dt * 16));
     teeth = lerp(teeth, teethTo, 1 - Math.exp(-dt * 20));
+    lowTeeth = lerp(lowTeeth, lowTeethTo, 1 - Math.exp(-dt * 20));
     // the reply's done once it's all been said
     if (mood === "talking" && talkDone && speechPos >= speech.length) {
       if (!talkEnd) talkEnd = t + 0.5;
@@ -952,9 +963,6 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     if (tapT >= 0) { tapT += dt; if (tapT > 0.7 || mood !== "thinking") tapT = -1; }
     thoughts.classList.toggle("on", mood === "thinking");
-    faceU.uMouth.value = debugFace?.mouth ?? mouth;
-    faceU.uLips.value = debugFace?.lips ?? lips;
-    faceU.uTeeth.value = debugFace?.teeth ?? teeth;
 
     // talking nod spring
     nodVel += (-nod * 60 - nodVel * 9) * dt;
@@ -978,7 +986,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     if (enter) {
       if (enter.phase === "peek") { tp = 0.04; ty = peekLook; tr = 0.35 * peekLean + peekTilt; } // keeps the eyes nearer level than the lean
-      else if (enter.phase === "walk") { tp = -0.03; ty = -0.6 * bodyYaw.x; tr = 0.35 * peekLean; } // an eye on the visitor
+      else if (enter.phase === "walk") {   // looks where it's going; turns its head to the visitor on the last steps
+        const near = 1 - THREE.MathUtils.smoothstep(-enter.x, 0.05, 0.45);
+        tp = -0.03; ty = -(0.12 + 0.5 * near) * bodyYaw.x; tr = 0.35 * peekLean;
+      }
       else { tp = 0; ty = -bodyYaw.x; tr = 0; }                       // turning: the head gets there first
     }
     if (auto && Math.abs(ty - lastYaw) > 0.35 && blinkT < 0) { blinkT = 0; doubleBlink = false; } // blink on a big look
@@ -990,7 +1001,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // they settle back toward the middle. What they show is the aim less the head's turn so far.
     // (yaws here are from facing the visitor: the body's turn, plus the head's on top of it)
     let aimP = 1.7 * tp, aimY = 1.5 * (bodyYaw.x + ty);
-    if (enter && enter.phase !== "peek") aimY = 0;                                             // walking in: on the visitor
+    if (enter?.phase === "walk") {   // ahead and a little down at the path, then onto the visitor before the head turns
+      const noticed = 1 - THREE.MathUtils.smoothstep(-enter.x, 0.35, 0.85);
+      aimY = bodyYaw.x * (1 - noticed); aimP += 0.1 * (1 - noticed);
+    } else if (enter?.phase === "turn") aimY = 0;                                              // on the visitor
     else if (mood === "thinking") { aimP = tp - 0.4; aimY = bodyYaw.x + ty + thinkSide * 0.45; } // up and off to the side
     else if (mood === "talking") { aimP = 1.7 * 0.3 * visitorP; aimY = 1.5 * (bodyYaw.x + 0.3 * visitorY); } // on the visitor, while the head gestures
     if (auto && t >= nextDrift) {
@@ -1003,7 +1017,29 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     if (debugGaze) { gx = debugGaze[0] * GAZE.x; gy = debugGaze[1] * (debugGaze[1] > 0 ? GAZE.up : GAZE.down); }
     stepSpring(gaze.x, gx, 9, 0.85, dt); stepSpring(gaze.y, gy, 9, 0.85, dt);
     faceU.uGaze.value.set(gaze.x.x, gaze.y.x);
-    faceU.uLid.value = 0.2 * clamp(-gaze.y.x / GAZE.down, 0, 1);    // the upper lids follow a downward look
+
+    // the face's moving parts
+    if (faceRig) {
+      const w = faceRig.influences, at = faceRig.at;
+      // lids: the upper ones also follow a downward look; a blink's share shrinks as the happy arches close,
+      // so the two together never go past shut
+      const lookDown = 0.2 * clamp(-gaze.y.x / GAZE.down, 0, 1);
+      w[at.eyesHappy] = happy;
+      w[at.eyesBlink] = Math.max(lidsDown, lookDown) * (1 - happy);
+      w[at.eyesSeal] = sealOf(w[at.eyesBlink]);
+      // mouth: the jaw by how open the sound is, the lips rounded or spread; a grin is an open, wide mouth
+      // with the top teeth showing
+      const open = debugFace?.mouth ?? mouth, shape = debugFace?.lips ?? lips;
+      const jaw = w[at.jawOpen] = Math.max(JAW_TALK * open, JAW_GRIN * happy);
+      const round = w[at.mouthRound] = Math.max(-shape, 0) * (1 - happy);
+      w[at.mouthWide] = lerp(Math.max(shape, 0), GRIN_WIDE, happy);
+      // teeth: each row covers its share of the opening. The upper row is fixed to the skull and the lower
+      // one to the jaw, so each lip's own movement (lifting as the jaw opens, parting when rounded) bares more
+      const drop = jaw * JAW_DROP, lift = drop * LIP_LIFT + round * ROUND_PART, part = round * ROUND_PART;
+      w[at.teethShow] = teethOut(Math.max(debugFace?.teeth ?? teeth, GRIN_TEETH * happy), drop + part, TOOTH, lift);
+      w[at.teethLower] = teethOut((debugFace?.lower ?? lowTeeth) * (1 - happy), drop + lift, TOOTH_LOW, part);
+      faceU.uBlink.value = w[at.eyesBlink]; faceU.uHappy.value = w[at.eyesHappy]; faceU.uMouth.value = w[at.jawOpen];
+    }
 
     // arms: relaxed at the sides, gesturing while talking, hand raised to the chin while thinking
     let tl = { out: 0.24, fwd: 0.06 + breath * 0.02, bend: 0.3 };
@@ -1233,7 +1269,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       setMood: (m) => { mood = m; }, setFace: (f) => { debugFace = f; }, camera, renderer,
       // hold the eyes somewhere: [x, y] from -1 to 1 (+ right on screen, up), or null to let go
       setGaze: (g) => { debugGaze = g; },
-      viseme: visemeFor, // the mouth shape for a letter: { open, lips, teeth }, as setFace's { mouth, lips, teeth }
+      viseme: visemeFor, // the mouth shape for a letter: { open, lips, teeth, lower }, as setFace's { mouth, lips, teeth, lower }
       fidget: startFidget, sleep: () => { lastActive = -1e3; asleep = true; }, hop, spin,
       gesture: (name) => { mood = "talking"; gesture = GESTURES[name]; nextGesture = Infinity; }, enter: startEntrance,
       wave: () => { waveT = 0; grin(1.6); },
@@ -1281,7 +1317,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       },
       state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null,
         // where it's looking: the pointer (-1 .. 1), the head's pitch and yaw (rad), the eyes (-1 .. 1; + right, up)
-        pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)] }),
+        pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
+        face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep }),
       // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
       // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
       looks: LOOKS,

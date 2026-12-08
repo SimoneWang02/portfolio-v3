@@ -7,14 +7,15 @@
 //   - skin: warmth where light gives way to shadow
 //   - eyes: wet and glossy
 // Each has a strength (LOOKS below, 0 switches it off; window.__chibi.setLook() in dev). face.js applies this
-// to the material, after its own edits (the code here uses its landmarks, and the lids and mouth it paints).
+// to the material, after its own edits (the code here uses its landmarks, and what it paints on the lids and
+// inside the mouth).
 import { ShaderChunk } from "three";
 
 export const LOOKS = { ao: 1, hair: 1, sheen: 1, skin: 1, eyes: 1 };
 export const lookUniforms = () => ({
   uAO: { value: LOOKS.ao }, uHairShine: { value: LOOKS.hair }, uSheen: { value: LOOKS.sheen },
   uSkinWarm: { value: LOOKS.skin }, uEyeGloss: { value: LOOKS.eyes },
-  uLookDebug: { value: 0 },  // dev: 1 materials, 2 contact shading, 3 hair band, 4 strand direction
+  uLookDebug: { value: 0 },  // dev: 1 materials, 2 contact shading, 3 hair band, 4 strand direction, 5 painted colour, 6 surface direction
 });
 export const LOOK_UNIFORM = { ao: "uAO", hair: "uHairShine", sheen: "uSheen", skin: "uSkinWarm", eyes: "uEyeGloss", debug: "uLookDebug" };
 
@@ -60,14 +61,13 @@ const FRAGMENT_PARS = `
     // (fading in above the lower lid's rim, which would catch the light as a white hairline)
     return smoothstep(0.002, 0.006 + aa, y - poly(bot, u)) * (1.0 - smoothstep(-aa, aa, y - poly(top, u)));
   }
-  // around an eye (1 over it, fading out a little beyond its outline)
-  float eyeSocket(vec2 c) { return 1.0 - smoothstep(1.0, 1.5, length((vFace.xy - c) / vec2(0.075, 0.032))); }
   const vec3 HAIR_SHINE = vec3(0.060, 0.045, 0.035); // a warm brown, a few times brighter than the near-black hair
   const float HAIR_SHIFT = 0.25;                     // slides the band toward the crown (+) or the tips (-)
   const float HAIR_POWER = 70.0;                     // higher: a thinner band
   const vec3 SKIN_GLOW = vec3(1.0, 0.28, 0.14);      // light that has passed through skin
+  const float LID_AO = 0.96;                         // contact shading on a lid that has moved
 `;
-// after the texture is read, before face.js paints lids and mouth over it
+// after the texture is read, before face.js paints the eyes and the inside of the mouth over it
 const FRAGMENT_REGIONS = `
   lookTexel = diffuseColor.rgb;
   {
@@ -92,10 +92,12 @@ const FRAGMENT_REGIONS = `
     rEye = max(eyeOpening(EYE_L, EYE_XR_L, TOP_L, BOT_L, aa), eyeOpening(EYE_R, EYE_XR_R, TOP_R, BOT_R, aa)) * fg;
   }
 `;
-// (face.js has painted by now: a shut lid is skin, and the inside of the mouth is neither skin nor anything else)
+// (face.js has painted by now: a lid's edge is skin, a lid that has moved isn't wet like the eye it came from,
+// and the inside of the mouth is none of these materials)
 const FRAGMENT_ROUGHNESS = `
-  rEye *= 1.0 - lidMask.x;
+  rEye *= (1.0 - max(lidMask.x, lidMask.y)) * (1.0 - mouthIn);
   rSkin = max(rSkin, lidMask.x) * (1.0 - mouthIn);
+  rHair *= 1.0 - mouthIn; rCloth *= 1.0 - mouthIn;
   roughnessFactor = mix(roughnessFactor, 0.16, saturate(rEye * uEyeGloss));
 `;
 const FRAGMENT_SPECULAR = `
@@ -112,13 +114,11 @@ const FRAGMENT_LIGHT = `
     float ndl = dot(N, keyL), nv = saturate(dot(N, V));
 
     // contact shading. Skin keeps its warmth in the shade instead of going grey. Direct light is dimmed too,
-    // by less: the shadow map is too coarse to find these crevices. A shut lid mostly fills the groove round
-    // the eyeball (softly: a hard edge at the lid would show).
+    // by less: the shadow map is too coarse to find these crevices. A lid that has moved leaves the shade it
+    // was baked with behind (the lash line's sits in a groove at rest): it is as open as the skin around the eye.
     float ao = 1.0;
     #ifdef USE_BAKED_AO
-      float shut = max(uBlink, smoothstep(0.0, 0.35, uHappy));
-      float lidFill = 0.65 * shut * max(eyeSocket(EYE_L), eyeSocket(EYE_R)) * frontGate(vFace.z);
-      ao = mix(1.0, vAO, uAO * (1.0 - lidFill));
+      ao = mix(1.0, mix(vAO, LID_AO, max(lidMask.x, lidMask.y)), uAO);
     #endif
     vec3 aoC = mix(vec3(ao), pow(vec3(ao), vec3(0.86, 1.0, 1.1)), rSkin);
     reflectedLight.indirectDiffuse *= aoC;
@@ -147,12 +147,15 @@ const FRAGMENT_LIGHT = `
     else if (uLookDebug == 2) lookDebug = vec3(ao);
     else if (uLookDebug == 3) lookDebug = vec3(shine) * (0.2 + rHair);
     else if (uLookDebug == 4) lookDebug = T * 0.5 + 0.5;
+    else if (uLookDebug == 5) lookDebug = sqrt(material.diffuseColor);
+    else if (uLookDebug == 6) lookDebug = N * 0.5 + 0.5;
   }
 `;
 
 // the directional lights' loop, changed to keep the first light's shadow
 const SHADOW_LINE = /directLight\.color \*= (\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap\[ i \][^;]+);/;
-const LIGHTS = ShaderChunk.lights_fragment_begin.replace(SHADOW_LINE, "keyShadow = $1; directLight.color *= keyShadow;");
+// (inside the mouth the shadow map is no use: far too coarse for a gap that small; face.js shades it instead)
+const LIGHTS = ShaderChunk.lights_fragment_begin.replace(SHADOW_LINE, "keyShadow = mix($1, 1.0, mouthIn); directLight.color *= keyShadow;");
 if (import.meta.env?.DEV && LIGHTS === ShaderChunk.lights_fragment_begin) console.warn("looks.js: three's light loop has changed; shadow edges on skin and hair are off");
 
 // `shader`: as handed to material.onBeforeCompile, after face.js's edits

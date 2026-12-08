@@ -15,7 +15,7 @@ export default {
   },
   shots: [
     { label: "idle", run: (c) => { c.step(1); }, views: ["front", "q34", "back34", "bust", "bust34", "bustSide", "bustBack", "torso", "torso34", "face", "face34", "feet"] },
-    { label: "happy", run: (c) => { c.setFace({ happy: 1, morph: 1 }); c.step(0.5); }, views: ["bust", "face34"] },
+    { label: "happy", run: (c) => { c.setFace({ happy: 1 }); c.step(0.5); }, views: ["bust", "face34"] },
     { label: "shrug", run: (c) => { c.gesture("shrug"); c.step(1.2); }, views: ["front", "bust34"] },
     { label: "wave", run: (c) => { c.wave(); c.step(0.95); }, views: ["front", "bust"] },
     { label: "look-up", run: (c) => { c.setPointer(0.6, 1); c.step(1.5); }, views: ["bust", "bust34"] },

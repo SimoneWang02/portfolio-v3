@@ -181,7 +181,7 @@ export const PROJECTS = [
     video: "/projects/mini-simone.mp4",
     summary: "This site: a rigged 3D chibi that lip-syncs to an AI chat, which sends me the questions it can't answer and learns from my replies.",
     points: [
-      "Directed the build with AI tools: 2D art in Gemini, a rigged 3D model in Tripo, and all the code written with Claude Code; the model is optimized to 1.2 MB with glTF-Transform (meshopt geometry, WebP textures).",
+      "Directed the build with AI tools: 2D art in Gemini, a rigged 3D model in Tripo, and all the code written with Claude Code; the model is optimized to 1.7 MB with glTF-Transform (meshopt geometry, WebP textures).",
       "Animated procedurally in code rather than with baked clips: breathing, hops with squash & stretch, a hello wave, and a high-five that searches arm poses so the palm lands on the visitor's click.",
       "A custom face shader injected into the model's material blinks the eyelids and moves the mouth, with the normal map dropped across the face to remove lighting halos around painted features.",
       "The chat runs on a Laravel backend that streams DeepSeek replies and keeps the API key off the client; the chibi's moods (thinking, talking, nodding on punctuation) follow the stream as it arrives.",

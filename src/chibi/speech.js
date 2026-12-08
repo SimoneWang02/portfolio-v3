@@ -4,21 +4,24 @@
 // A mouth shape:
 //   open:  how far the jaw drops (0 closed .. 1 wide open)
 //   lips:  -1 rounded and narrow ("oo") .. 0 relaxed .. +1 spread wide ("ee")
-//   teeth: how much the upper teeth show (0 .. 1; at 1 they rest on the lower lip, as for "f")
-const V = (open, lips = 0, teeth = 0) => ({ open, lips, teeth });
+//   teeth: how much of the opening the upper teeth cover, from the top (0 .. 1; at 1 they rest on the lower
+//          lip, as for "f")
+//   lower: how much of it the lower teeth cover, from the bottom (with `teeth`, a little short of 1 for the
+//          two rows nearly shut, as for "s")
+const V = (open, lips = 0, teeth = 0, lower = 0) => ({ open, lips, teeth, lower });
 const SHAPES = {
-  a: V(1, 0.15), e: V(0.6, 0.55, 0.3), i: V(0.4, 0.9, 0.55), y: V(0.4, 0.8, 0.5),
+  a: V(1, 0.15, 0.14), e: V(0.6, 0.55, 0.32), i: V(0.4, 0.9, 0.5, 0.3), y: V(0.4, 0.8, 0.5, 0.25),
   o: V(0.85, -0.75), u: V(0.45, -1), w: V(0.35, -1), q: V(0.4, -0.8), r: V(0.35, -0.45),
   f: V(0.22, 0.1, 1), v: V(0.22, 0.1, 1),
   m: V(0), b: V(0), p: V(0),
-  s: V(0.22, 0.5, 0.85), z: V(0.22, 0.5, 0.85), c: V(0.25, 0.4, 0.7), x: V(0.25, 0.4, 0.7), j: V(0.3, -0.4, 0.6),
-  t: V(0.3, 0.3, 0.5), d: V(0.3, 0.3, 0.5), n: V(0.3, 0.2, 0.3), l: V(0.4, 0.2, 0.2),
-  h: V(0.5), g: V(0.4, 0, 0.1), k: V(0.4, 0.1, 0.1),
+  s: V(0.22, 0.5, 0.55, 0.4), z: V(0.22, 0.5, 0.55, 0.4), c: V(0.25, 0.4, 0.5, 0.36), x: V(0.25, 0.4, 0.5, 0.36), j: V(0.3, -0.4, 0.5, 0.34),
+  t: V(0.3, 0.3, 0.45, 0.25), d: V(0.3, 0.3, 0.45, 0.25), n: V(0.3, 0.2, 0.3), l: V(0.4, 0.2, 0.25),
+  h: V(0.5, 0, 0.1), g: V(0.4, 0, 0.12), k: V(0.4, 0.1, 0.12),
 };
 // two letters said as one sound
 const PAIRS = {
-  sh: V(0.3, -0.6, 0.6), ch: V(0.3, -0.6, 0.6), th: V(0.3, 0.2, 0.7), ph: V(0.22, 0.1, 1),
-  oo: V(0.4, -1), ou: V(0.5, -0.9), ow: V(0.5, -0.9), ee: V(0.4, 0.9, 0.55), ea: V(0.45, 0.8, 0.5),
+  sh: V(0.3, -0.6, 0.5, 0.36), ch: V(0.3, -0.6, 0.5, 0.36), th: V(0.3, 0.2, 0.6), ph: V(0.22, 0.1, 1),
+  oo: V(0.4, -1), ou: V(0.5, -0.9), ow: V(0.5, -0.9), ee: V(0.4, 0.9, 0.5, 0.3), ea: V(0.45, 0.8, 0.45, 0.2),
 };
 const OTHER = V(0.3, 0.1, 0.2), DIGIT = V(0.55, 0.2, 0.2), SHUT = V(0.05);
 const letter = (ch) => (ch ? ch.normalize("NFD")[0].toLowerCase() : ""); // à -> a

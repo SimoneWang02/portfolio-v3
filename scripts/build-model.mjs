@@ -9,9 +9,9 @@ import { join } from "node:path";
 const SOURCE = "models-src/chibi-rigged-source.glb";
 const OUT = "public/chibi-rigged.glb";
 const STAGES = [
-  "scripts/eye-morph.mjs",     // the eyesShut morph target
   "scripts/cuff-weights.mjs",  // pin the hoodie cuffs to the forearms
   "scripts/fill-holes.mjs",    // close the slivers at the lash lines, drop loose specks
+  "scripts/face-rig.mjs",      // eyelids, lips, the inside of the mouth and the teeth as real geometry, with their morph targets
   "scripts/bake-ao.mjs",       // contact shading, per vertex (last: after anything that changes the mesh)
 ];
 

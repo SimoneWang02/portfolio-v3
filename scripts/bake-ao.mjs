@@ -7,6 +7,7 @@
 import { NodeIO } from "@gltf-transform/core";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { PART_STEP } from "../src/chibi/face-parts.js";
 
 const [, , src, out] = process.argv;
 const RADIUS = 0.14;   // how far away something can be and still shade a point, as a fraction of the height
@@ -16,7 +17,11 @@ const LEAF = 4;
 
 const doc = await new NodeIO().read(src);
 const prim = doc.getRoot().listMeshes()[0].listPrimitives()[0];
-const P = prim.getAttribute("POSITION").getArray(), N = prim.getAttribute("NORMAL").getArray(), I = prim.getIndices().getArray();
+const P = prim.getAttribute("POSITION").getArray(), N = prim.getAttribute("NORMAL").getArray();
+// the parts scripts/face-rig.mjs adds inside the mouth are left out: they have no shape at rest, are shaded by
+// face.js on its own terms, and mustn't shade the skin
+const PART = prim.getAttribute("_PART")?.getArray(), added = (i) => !!PART && PART[i * 3] > 1.5 * PART_STEP;
+const I = prim.getIndices().getArray().filter((_, k, all) => { const t = k - k % 3; return !added(all[t]) && !added(all[t + 1]) && !added(all[t + 2]); });
 const n = P.length / 3, nt = I.length / 3;
 let minY = Infinity, maxY = -Infinity;
 for (let i = 0; i < n; i++) { minY = Math.min(minY, P[i * 3 + 1]); maxY = Math.max(maxY, P[i * 3 + 1]); }
@@ -98,7 +103,7 @@ for (let i = 0; i < n; i++) {
   weld[i] = id;
 }
 const wp = new Float64Array(nw * 3), wn = new Float64Array(nw * 3);
-for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { wp[weld[i] * 3 + k] = P[i * 3 + k]; wn[weld[i] * 3 + k] += N[i * 3 + k]; }
+for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { wp[weld[i] * 3 + k] = P[i * 3 + k]; if (!added(i)) wn[weld[i] * 3 + k] += N[i * 3 + k]; }
 
 // directions over a hemisphere, more of them near its pole (cosine-weighted), on a spiral
 const dirs = new Float64Array(RAYS * 3);
@@ -144,7 +149,7 @@ for (let pass = 0; pass < SMOOTH; pass++) {
 
 const bytes = new Uint8Array(n);
 let dark = 0, sum = 0;
-for (let i = 0; i < n; i++) { bytes[i] = Math.round(Math.min(1, Math.max(0, ao[weld[i]])) * 255); sum += bytes[i]; if (bytes[i] < 128) dark++; }
+for (let i = 0; i < n; i++) { bytes[i] = added(i) ? 255 : Math.round(Math.min(1, Math.max(0, ao[weld[i]])) * 255); sum += bytes[i]; if (bytes[i] < 128) dark++; }
 prim.setAttribute("_AO", doc.createAccessor("ao").setType("SCALAR").setNormalized(true).setArray(bytes).setBuffer(doc.getRoot().listBuffers()[0]));
 console.log(`baked occlusion: ${nw} points, ${RAYS} rays each, reach ${D.toFixed(3)}; mean ${(sum / n / 255).toFixed(3)}, ${(100 * dark / n).toFixed(1)}% of vertices under half open`);
 

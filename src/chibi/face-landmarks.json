@@ -45,8 +45,6 @@
   "mouth": {
     "center": [0.502, 0.6194],
     "halfWidth": 0.082,
-    "drop": 0.02,
-    "lipThickness": 0.008,
     "seam": { "x0": 0.5, "c1": 0.0071, "c2": 1.49 }
   }
 }

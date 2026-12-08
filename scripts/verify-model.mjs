@@ -4,7 +4,8 @@
 //    everything as fractions of it (morph targets and new bones are fine, they don't move base positions)
 //  - the source's joints are all still there, in the same order (new ones may only be appended)
 //  - skin weights: at most 4 per vertex, each in [0, 1], summing to 1
-//  - the expected morph targets, and the file and triangle budgets
+//  - the expected morph targets (scripts/face-rig.mjs), each still moving as far after compression; the parts
+//    that stage adds are marked, and the file and triangle budgets
 //  - the baked contact shading (scripts/bake-ao.mjs) is there, per vertex, and survives compression
 //  - the mesh is watertight (scripts/fill-holes.mjs): face.js no longer covers for holes near the eyes
 // usage: node scripts/verify-model.mjs <source.glb> <built.glb (before compression)> <final.glb>
@@ -12,9 +13,9 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { statSync } from "node:fs";
+import { TARGETS as MORPHS, PART_STEP } from "../src/chibi/face-parts.js";
 
-const MORPHS = ["eyesShut"];
-const BUDGET = { bytes: 1.35e6, triangles: 95000 };
+const BUDGET = { bytes: 1.75e6, triangles: 125000 };
 
 const [, , srcPath, builtPath, finalPath] = process.argv;
 await MeshoptDecoder.ready;
@@ -73,12 +74,15 @@ check(bp.listTargets().length === MORPHS.length, `${bp.listTargets().length} mor
 
 // watertight: every edge has a triangle on each side (points compared by position: they're stored once per
 // texture patch)
-function openEdges(p) {
-  const P = p.getAttribute("POSITION"), I = p.getIndices().getArray(), el = [];
+// (with a morph target's index: the mesh with that target fully applied)
+function openEdges(p, target) {
+  const P = p.getAttribute("POSITION"), I = p.getIndices().getArray(), el = [], d = [0, 0, 0];
+  const D = target === undefined ? null : p.listTargets()[target].getAttribute("POSITION");
   const ids = new Map(), weld = new Uint32Array(P.getCount());
   for (let i = 0; i < P.getCount(); i++) {
     P.getElement(i, el);
-    const key = el.map((v) => Math.round(v * 1e5)).join(",");
+    if (D) D.getElement(i, d);
+    const key = el.map((v, k) => Math.round((v + d[k]) * 1e5)).join(",");
     weld[i] = ids.get(key) ?? (ids.set(key, ids.size), ids.size - 1);
   }
   const sides = new Map();
@@ -108,8 +112,38 @@ function occlusion(p, name) {
 }
 const aoBuilt = occlusion(bp, "built");
 
+// the face's moving parts: how many vertices are marked as added parts, how far each target reaches (as a
+// fraction of the model's height: compression rescales positions), and how many edges come apart when it is
+// applied (the slits opening)
+function faceRig(p, name) {
+  const part = p.getAttribute("_PART"), pos = p.getAttribute("POSITION"), el = [];
+  check(part, `${name}: no _PART attribute (scripts/face-rig.mjs)`);
+  let added = 0, sparse = part?.getSparse();
+  if (part) for (let i = 0; i < part.getCount(); i++) { part.getElement(i, el); if (Math.round(el[0] * 255 / PART_STEP) > 1) added++; }
+  check(!sparse, `${name}: _PART is stored sparsely`);
+  const height = pos.getMaxNormalized([])[1] - pos.getMinNormalized([])[1];
+  const reach = p.listTargets().map((t) => {
+    const d = t.getAttribute("POSITION");
+    let far = 0;
+    for (let i = 0; i < d.getCount(); i++) { d.getElement(i, el); far = Math.max(far, Math.hypot(el[0], el[1], el[2])); }
+    return far / height;
+  });
+  check(p.listTargets().every((t) => t.getAttribute("NORMAL")), `${name}: a morph target has no normals`);
+  return { added, reach, opens: p.listTargets().map((_, i) => openEdges(p, i)) };
+}
+const rigBuilt = faceRig(bp, "built");
+check(rigBuilt.added > 0 && rigBuilt.reach.every((r) => r > 1e-3), `built: a morph target moves nothing (reach ${rigBuilt.reach.map((r) => r.toFixed(4))})`);
+check(rigBuilt.opens[MORPHS.indexOf("eyesBlink")] > 300 && rigBuilt.opens[MORPHS.indexOf("jawOpen")] === 0,
+  `built: shut eyes should open the slits under the lash lines and an open mouth should leave no hole (open edges per target: ${rigBuilt.opens})`);
+
 // --- the compressed file the site loads ---
 const fp = prim(fin), bytes = statSync(finalPath).size, tris = triangles(fp);
+const rigFinal = faceRig(fp, finalPath);
+check(tris === triangles(bp), `compression changed the triangle count (${triangles(bp)} -> ${tris}): the slits' and the mouth's flat triangles must survive`);
+check(rigFinal.added === rigBuilt.added, `compression changed the added parts (${rigBuilt.added} -> ${rigFinal.added} vertices)`);
+check(rigFinal.reach.every((r, i) => Math.abs(r - rigBuilt.reach[i]) < 2e-4), `compression changed how far a morph target moves (${rigBuilt.reach.map((r) => r.toFixed(4))} -> ${rigFinal.reach.map((r) => r.toFixed(4))})`);
+check(rigFinal.opens.every((n, i) => Math.abs(n - rigBuilt.opens[i]) <= 0.02 * rigBuilt.opens[i]), `compression changed the slits (open edges per target ${rigBuilt.opens} -> ${rigFinal.opens})`);
+check(openEdges(fp) === 0, `the compressed mesh has ${openEdges(fp)} open edges`);
 check(JSON.stringify(joints(fin)) === JSON.stringify(bj), "compression changed the joints");
 check(JSON.stringify(morphNames(fin)) === JSON.stringify(MORPHS), "compression lost the morph target names");
 const used = fin.getRoot().listExtensionsUsed().map((e) => e.extensionName);
