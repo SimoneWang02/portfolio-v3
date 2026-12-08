@@ -1,6 +1,10 @@
 // The moving parts scripts/face-rig.mjs builds into the chibi's face: what they're called and where they sit,
 // shared by the build scripts and the site (face.js, createChibi.js).
 
+// the eyebrows' bones (scripts/extra-bones.mjs adds them under the head; expressions.js moves them): screen
+// left, screen right
+export const BROWS = ["browL", "browR"];
+
 // morph targets, in the model's order
 export const TARGETS = [
   "eyesBlink",   // the upper lids come down onto the lower ones, riding clear of the eyeballs

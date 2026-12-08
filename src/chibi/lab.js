@@ -41,6 +41,7 @@ function panel() {
     ["Hold a mouth shape", [...["a", "e", "i", "o", "u", "f", "s", "m"].map((ch) => [`"${ch}"`, () => { const v = c.viseme(ch); c.setFace({ mouth: v.open, lips: v.lips, teeth: v.teeth, lower: v.lower }); }]),
       ["all teeth", () => c.setFace({ mouth: 0.9, lips: 0.6, teeth: 0.5, lower: 0.45 })], ["mouth free", () => c.setFace(null)]]],
     ["Hold the face", [["eyes shut", { blink: 1 }], ["eyes half shut", { blink: 0.5 }], ["grin", { happy: 1 }], ["face free", null]].map(([l, f]) => [l, () => c.setFace(f)])],
+    ["Hold an expression", [...c.expressions.map((e) => [e, () => c.setFace({ expression: e })]), ["face free", () => c.setFace(null)]]],
     ["Hair and hood", [["bounce", null], ["rigid", { amount: 0 }], ["held up", { hold: Object.fromEntries(c.jiggle.map((p) => [p.name, [0, p.up]])) }],
       ["held to one side", { hold: Object.fromEntries(c.jiggle.map((p) => [p.name, [p.side, 0]])) }]].map(([l, v]) => [l, () => c.setJiggle(v)])],
     ["Camera", [["site", () => c.view(null)], ["upper body", () => c.view({ dist: 2.6, y: 1.3 })], ["3/4", () => c.view({ dist: 2.6, y: 1.3, yaw: 0.6 })],

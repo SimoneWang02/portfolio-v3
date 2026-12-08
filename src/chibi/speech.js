@@ -45,3 +45,5 @@ export const paceFor = (backlog) => Math.min(45, Math.max(14, 14 + (backlog - 30
 
 // words that refer to the speaker, for a hand-on-chest gesture
 export const isSelfWord = (word) => /^(i|i'm|i've|i'd|i'll|me|my|mine|myself)$/i.test(word);
+// words of apology or bad news, for a worried look
+export const isSorryWord = (word) => /^(sorry|oops|unfortunately|sadly|afraid|apologies|apologize|whoops|uh-oh|yikes)$/i.test(word);

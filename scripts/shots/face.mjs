@@ -46,5 +46,8 @@ export default {
     ...[["a"], ["e"], ["i"], ["o"], ["u"], ["f"], ["s"], ["t"], ["m"], ["s", "h"]]
       .map(([ch, next]) => ({ label: `say-${ch}${next ?? ""}`, run: say(ch, next), views: ["mouth", "mouth34", "face"] })),
     ...[0.35, 0.6, 0.9, 1.3].map((sec) => ({ label: `talking-${sec}s`, run: talk(sec), views: ["mouth", "face"] })),
+    // each expression held (expressions.js): the brows, the irises' size, the mouth. (New shots go last: the
+    // files are numbered, and a shot is compared with the reference of the same number.)
+    ...["surprised", "curious", "worried", "focused", "sleepy"].map((e) => ({ label: e, run: hold({ expression: e }), views: ["face", "face34", "eyes", "eyes34"] })),
   ],
 };

@@ -1,5 +1,7 @@
-// Adds the bones that let the hair and the hood bounce (src/chibi/jiggle-parts.js lists them; src/chibi/jiggle.js
-// springs them), and hangs the mesh from them.
+// Adds the bones Mixamo's skeleton doesn't have, and hangs the mesh from them:
+//  - four for the hair and one for the hood, which bounce (src/chibi/jiggle-parts.js lists them, src/chibi/jiggle.js
+//    springs them);
+//  - one for each eyebrow, which the face's expressions move (src/chibi/expressions.js).
 //
 // Hair: the dark paint that can be reached from the crown without crossing skin (the hoodie is as dark, and
 // the hood's rim comes right up under the hair at the back, so colour and height can't tell the two apart;
@@ -14,13 +16,18 @@
 // turn about the middle of the head, so the hair slides over the skull and can't sink into it.
 // Hood: the hoodie's cloth behind the neck, freer toward the rim and away from the neck's skin. It turns about
 // the base of the neck.
-// Each bone carries, in its extras, where its part's weight sits from it (`tip`): the point the spring moves.
-// usage: node scripts/hair-bones.mjs <in.glb> <out.glb>
+// Brows: the dark paint of each brow moves whole, and the skin round it follows less the further it is from
+// the brow over the surface, reaching nothing well short of the eye below (the lids have their own shapes) and
+// at the hair above. They too turn about the middle of the head, so a brow slides over the forehead.
+// Each bone carries, in its extras, where its part's weight sits from it (`tip`): the point the spring moves,
+// and the middle of a brow.
+// usage: node scripts/extra-bones.mjs <in.glb> <out.glb>
 import { NodeIO } from "@gltf-transform/core";
 import sharp from "sharp";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { JIGGLE } from "../src/chibi/jiggle-parts.js";
+import { BROWS } from "../src/chibi/face-parts.js";
 
 const [, , src, out] = process.argv;
 
@@ -37,6 +44,13 @@ const NECK_BASE = [0.5, 0.515, 0.42];  // the hood bone's pivot
 const HOOD_Y = [0.515, 0.6];           // the hood is free from the first height up to the second (its rim)
 const HOOD_BACK = [0.455, 0.31];       // and from the first depth back to the second (z fractions: behind the neck)
 const HOOD_DARK = 0.12;
+// each brow's box on the front of the face (L / R: screen left / right), as looks.js boxes them, less the lash
+// line under it
+const BROW_BOX = { browL: [0.296, 0.456], browR: [0.535, 0.702], y: [0.754, 0.804], z: [0.69, 0.93] };
+const BROW_DARK = 0.09;
+const BROW_REACH = 0.03;               // how far over the skin a brow takes it along
+const BROW_DOWN = 1.8;                 // and how many times shorter that is downward: it runs out at the lash line
+const BROW_OFF_HAIR = [0.001, 0.01];   // skin this close to hair (over the surface) stays with the head
 
 const doc = await new NodeIO().read(src);
 const root = doc.getRoot();
@@ -127,8 +141,9 @@ for (let p = 0; p < np; p++) {
 }
 console.log(`hood: ${hoodCount} points`);
 
-// how far each point of a part is, over the surface, from the nearest point of `from` (Dijkstra along the edges)
-function surfaceDistance(inPart, from) {
+// how far each point of a part is, over the surface, from the nearest point of `from` (Dijkstra along the edges).
+// `down`: how many times longer a step counts for the part of it that goes downward.
+function surfaceDistance(inPart, from, down = 1) {
   const d = new Float32Array(np).fill(Infinity), heap = [];
   const push = (p, v) => { let k = heap.push([v, p]) - 1; while (k > 0) { const up = (k - 1) >> 1; if (heap[up][0] <= v) break; [heap[k], heap[up]] = [heap[up], heap[k]]; k = up; } };
   const pop = () => {
@@ -145,7 +160,8 @@ function surfaceDistance(inPart, from) {
     if (v > d[p]) continue;
     for (const b of near[p]) {
       if (!inPart[b]) continue;
-      const w = v + dist(first[b], [P[first[p] * 3], P[first[p] * 3 + 1], P[first[p] * 3 + 2]]);
+      const step = dist(first[b], [P[first[p] * 3], P[first[p] * 3 + 1], P[first[p] * 3 + 2]]);
+      const w = v + step + (down - 1) * Math.max(0, P[first[p] * 3 + 1] - P[first[b] * 3 + 1]);
       if (w < d[b]) { d[b] = w; push(b, w); }
     }
   }
@@ -155,9 +171,30 @@ const notHair = hair.map((v) => (v ? 0 : 1));
 const hairRoot = surfaceDistance(hair, notHair);
 const hoodRoot = surfaceDistance(hood, Uint8Array.from(hood, (v, p) => (!v && (skinAt[p] || hair[p]) ? 1 : 0)));
 
+// ---- brows: each brow's dark paint, and the skin round it ----
+const skinFromHair = surfaceDistance(notHair, hair);
+const browDark = darkAt(BROW_DARK), browW = {};
+for (const name of BROWS) {
+  const core = new Uint8Array(np);
+  let count = 0;
+  for (let p = 0; p < np; p++) {
+    const i = first[p], x = frac(i, 0), y = frac(i, 1), z = frac(i, 2);
+    if (browDark[p] && !hair[p] && x > BROW_BOX[name][0] && x < BROW_BOX[name][1] && y > BROW_BOX.y[0] && y < BROW_BOX.y[1] && z > BROW_BOX.z[0] && z < BROW_BOX.z[1]) { core[p] = 1; count++; }
+  }
+  // the brow moves whole. Its painted edge runs between vertices (the mesh is coarse here: a vertex every
+  // 0.005 or so), so the ring of points round the dark ones is part of it: otherwise the edge smears.
+  const solid = Uint8Array.from(core);
+  for (let p = 0; p < np; p++) if (core[p]) for (const b of near[p]) if (!hair[b]) solid[b] = 1;
+  const d = surfaceDistance(notHair, solid, BROW_DOWN);
+  // (where a brow's end runs in under a lock of hair it gives way to the hair smoothly, rather than tear from it)
+  browW[name] = Float32Array.from(d, (v, p) => (solid[p] ? 1 : v < BROW_REACH ? 1 - sstep(v / BROW_REACH) : 0) * ramp(skinFromHair[p], BROW_OFF_HAIR));
+  console.log(`${name}: ${count} points of brow`);
+}
+
 // ---- how free each point is, and which bones it hangs from ----
 const middle = at(HEAD_MIDDLE), neck = at(NECK_BASE);
-const parts = JIGGLE.map((def) => ({ ...def, pivot: def.name === "hood" ? neck : middle, w: new Float32Array(np), sum: 0, tip: [0, 0, 0] }));
+const parts = [...JIGGLE, ...BROWS.map((name) => ({ name, parent: "Head" }))]
+  .map((def) => ({ ...def, pivot: def.name === "hood" ? neck : middle, w: new Float32Array(np), sum: 0, tip: [0, 0, 0] }));
 const part = Object.fromEntries(parts.map((p) => [p.name, p]));
 for (let p = 0; p < np; p++) {
   const i = first[p];
@@ -167,6 +204,7 @@ for (let p = 0; p < np; p++) {
     for (const [name, a] of Object.entries(LOBES)) part[name].w[p] = free * Math.max(0, Math.cos(angle - a)) ** 2;
   }
   part.hood.w[p] = hood[p] * ramp(hoodRoot[p], ROOTED) * ramp(frac(i, 1), HOOD_Y) * ramp(-frac(i, 2), [-HOOD_BACK[0], -HOOD_BACK[1]]);
+  for (const name of BROWS) part[name].w[p] = browW[name][p];
 }
 for (const b of parts) for (let p = 0; p < np; p++) if (b.w[p] > 0) {
   const i = first[p];

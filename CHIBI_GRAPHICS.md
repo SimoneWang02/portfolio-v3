@@ -15,7 +15,7 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | Face rig | Real eyelids, lips, mouth and teeth: geometry with morph targets, in place of Phase 2's painted lids and mouth | **Done (2026-12-08)** |
 | 3 | The rest of the model fixes, a lite model for phones | In progress: after Phase 5 (see the working order below) |
 | 4 | Hair and hood bounce | **Done (2026-12-08)** |
-| 5 | Brows and facial expressions | To do |
+| 5 | Brows and facial expressions | **Done (2026-12-08)** |
 | 6 | Blender clips and the laptop | To do; needs the Mixamo clips below |
 | 7 | Update the site copy that describes the chibi | To do |
 
@@ -59,14 +59,14 @@ Setup on a new machine:
 
 ### Model build: `npm run optimize-model`
 
-- `scripts/build-model.mjs` runs the stages (cuff weights, the hair and hood bones, fill holes, the face rig, then the contact-shading bake, which must stay last) into `.cache/model/`, compresses with gltf-transform (meshopt, WebP textures) into `public/chibi-rigged.glb`, then runs `scripts/verify-model.mjs`. About 40 s: the face rig and the bake take most of it.
+- `scripts/build-model.mjs` runs the stages (cuff weights, the extra bones for hair, hood and brows, fill holes, the face rig, then the contact-shading bake, which must stay last) into `.cache/model/`, compresses with gltf-transform (meshopt, WebP textures) into `public/chibi-rigged.glb`, then runs `scripts/verify-model.mjs`. About 40 s: the face rig and the bake take most of it.
 - verify-model checks:
   - the bounding box against the source, the joints (the source's 65 first and in order) and skin weights summing to 1;
-  - the bones the hair and hood bounce on: each is there, under the right parent, still carries its `tip`, and has mesh hanging from it;
+  - the seven added bones (hair, hood, brows): each is there, under the right parent, still carries its `tip`, and has mesh hanging from it;
   - the morph targets: their names, that each has normals, and that each moves as far after compression as before;
   - that the mesh is watertight at rest, that a blink opens the lid slits, and that an open mouth opens nothing (the inside is a closed pocket);
   - that the part ids (`_PART`), the triangle count and the baked shading survive compression;
-  - the budget (1.9 MB, 125k triangles). Today: 1.80 MB, 123,776 triangles, 81,843 vertices, 70 joints, 9 morph targets.
+  - the budget (1.9 MB, 125k triangles). Today: 1.80 MB, 123,776 triangles, 81,843 vertices, 72 joints, 9 morph targets.
 - The face rig stage runs its own checks while it builds and fails the build if one doesn't hold: see "Face rig" under "Things worth knowing".
 - It rebuilds the committed GLB byte for byte (none of the stages uses random numbers). `sharp` is pinned to exactly 0.35.5 because a newer one encodes the WebP textures differently.
 
@@ -90,7 +90,7 @@ Setup on a new machine:
 ### The lab page: `chibi-lab.html`
 
 - Dev only (`npm run dev`, then `/chibi-lab.html`; add `?live` to run in real time with the entrance).
-- With `?live` it shows a panel of buttons for every state, gesture, hand shape and a few camera views, buttons that hold the eyes in a direction, the mouth in a sound's shape (or with all its teeth out) and the face with its eyes shut, half shut or grinning, the hair and hood rigid or held at a swing, a strength slider for each look, and buttons to show what the shader takes each surface for. This is the way to see gestures and talking without the chat (which needs the backend running).
+- With `?live` it shows a panel of buttons for every state, gesture, hand shape and a few camera views, buttons that hold the eyes in a direction, the mouth in a sound's shape (or with all its teeth out) and the face with its eyes shut, half shut or grinning, the face in each expression, the hair and hood rigid or held at a swing, a strength slider for each look, and buttons to show what the shader takes each surface for. This is the way to see gestures and talking without the chat (which needs the backend running).
 - The lab ignores the mouse (see the traps below), so the eyes don't follow it there. They do on the site.
 - `createChibi(el, { lab: true })` stops time until a script moves it. `window.__chibi` drives it:
   - `seed(n)` and `auto(false)` (no blinks, fidgets or dozing off on their own)
@@ -99,8 +99,8 @@ Setup on a new machine:
   - `setArm(side, pose)`, `setShoulder(side, { lift, push })`, `setFingers(side, shape or values)`: hold an arm, shoulder or hand in a pose whatever the chibi is doing (`side` is "left" or "right" on screen; `null` lets go)
   - `setGaze([x, y])`: hold the eyes somewhere, each from -1 to 1 (+ is right on screen, and up); `null` lets go
   - `setJiggle({ amount, hold })`: the bounce of the hair and hood. `amount` 0 makes them rigid; `hold: { hairFront: [side, up] }` pins a part at a swing (rad); `null` lets go. `jiggle` lists the parts.
-  - `setFace({ blink, happy, mouth, lips, teeth, lower })`: hold any of the face's values (`null` lets go); `viseme(letter, next)` gives the `{ open, lips, teeth, lower }` for a letter
-  - `state()`: time, mood, entrance phase, where it's looking (`pointer`, `head`, `body`, `gaze`), `face`: the weight of each morph target right now, and `jiggle`: each bouncing part's swing
+  - `setFace({ blink, happy, mouth, lips, teeth, lower, expression })`: hold any of the face's values (`null` lets go). `expression` is a name from `expressions`, or a recipe of your own to try: `{ lift: [0.1, 0.1], tilt: [0, 0], iris: 0.8, o: 1 }`. `express(name, seconds)` shows one for a moment, as an answer does; `viseme(letter, next)` gives the `{ open, lips, teeth, lower }` for a letter
+  - `state()`: time, mood, entrance phase, where it's looking (`pointer`, `head`, `body`, `gaze`), `face`: the weight of each morph target right now, `expression` and `brows`, and `jiggle`: each bouncing part's swing
   - `setPointer`, `probe`, `capture`, `testClip(url, times)`
   - `setLook({ ao, hair, sheen, skin, eyes, debug })`: the strength of each look (0 is off; `looks` holds the defaults), and `debug` to show the materials (1), the contact shading (2), the hair band (3), the strand direction (4), the painted colour before any light (5) or the surface's direction (6). Also on the site in dev.
   - `stats()`: the screen's measured rate and how the drawn frames were spaced (also on the site in dev)
@@ -192,9 +192,9 @@ Setup on a new machine:
 - **Cost:** the file went from 1.27 MB to 1.74 MB (about 165 KB for the finer mesh round the eyes and lips, the rest for the targets and the teeth; `mouthSmile` and the taller teeth are about 40 KB of that). A target costs less where it moves nothing at all, so `mouthSmile` is cut to exactly zero in the middle of the lips and out on the cheeks. On the GPU, three keeps every target's positions and normals in one float texture, sized by the number of targets (no limit of 8): about 24 MB for 9 targets on 82k vertices. Fine on a laptop; one more reason for the lite model (Phase 3). Each further target (the brows, Phase 5) adds about 2.6 MB.
 - Measured from the texture, for the painted lid skin: skin round the eyes is (0.80, 0.40, 0.25) in linear colour with roughness 0.44-0.45; a paler band sits 0.001-0.006 of the height above the lash line.
 
-**Hair and hood bounce (`scripts/hair-bones.mjs`, `src/chibi/jiggle.js`, `src/chibi/jiggle-parts.js`)**
+**Hair and hood bounce (`scripts/extra-bones.mjs`, `src/chibi/jiggle.js`, `src/chibi/jiggle-parts.js`)**
 
-- Five bones are added to the skeleton: `hairFront`, `hairL`, `hairR`, `hairBack` under Head, and `hood` under Spine2. `jiggle-parts.js` lists them with each one's spring and limits; the build and the runtime both read it.
+- Five bones are added to the skeleton for it: `hairFront`, `hairL`, `hairR`, `hairBack` under Head, and `hood` under Spine2. `jiggle-parts.js` lists them with each one's spring and limits; the build and the runtime both read it.
 - **What is hair:** dark paint on the head that can be reached from the crown without crossing skin, plus the skin-painted undersides of the locks. Colour and height alone can't do it: the hoodie is as dark, and the hood's rim comes right up under the hair at the back. The neck's skin separates them.
 - **How free each point is:** more the further it is from the crown, and more the further it is, over the surface, from skin.
   - Hair that lies flat on the head (the hairline, round the ears, the nape) is rooted, and the skin next to it never moves.
@@ -210,6 +210,21 @@ Setup on a new machine:
 - **With the bounce off, the hair renders as before** to within a pixel along its outline (the same matrices, multiplied in a different order). The hood does not: see Phase 4 under "Finished phases".
 - **Cost:** 5 more joints, 52 KB of file (the hair's weights were all "Head 1" before, which compresses to nothing). No GPU memory to speak of.
 - The FBX for Mixamo (`smoke.py`) should be made from the source model, which has only Mixamo's own bones.
+
+**Brows and expressions (`scripts/extra-bones.mjs`, `src/chibi/expressions.js`)**
+
+- **The brows are two bones (`browL`, `browR`: screen left and right), not morph targets.** The plan had five or six brow targets and an `eyesWide`. Each target costs about 2.6 MB on the GPU and two bones cost nothing, and a bone can do everything asked of a brow: slide up or down, and tilt either way, each side on its own.
+- Like the hair's, each brow bone turns about the middle of the head, so a brow slides over the forehead and can't lift off it or sink in. Lifting is a turn toward the top of the head; tilting is a turn about the line from the middle of the head out through the brow.
+- **Weights:** the brow's dark paint moves whole, with the ring of points round it. The mesh is coarse there (a vertex every 0.005 to 0.007), so the painted edge runs between vertices; without the ring the brow's lower edge smeared and went ragged. From there the skin follows less with distance over the surface, 1.8 times faster downward, so it runs out at the lash line. Next to hair the weight fades to nothing, so a brow's end gives way under a lock smoothly.
+- **There is no "eyes wide" shape.** The lid can't go above its rest place: the eye's surface ends at the lash line (the slit), so a negative blink would open a gap. Surprise is the brows up, the irises smaller (`uIris` in the face shader scales the drawn iris: 0.8) and a small round mouth.
+- **`EXPRESSIONS`** (expressions.js) gives each expression's brows (`lift`, `tilt` per side), iris size, lids, the corners of the mouth (`smile`, negative flattens the resting smile) and a rounded open mouth (`o`). The brows ride springs (4.5 Hz, they overshoot a little); the rest eases.
+- **Which one shows** (createChibi.js): one held for a moment wins over the mood's own.
+  - Held for a moment: surprised as an answer starts (the "!") and on being woken; curious at a "?" in the answer, while peeking in, and in the head-tilt fidget; worried at a word of apology ("sorry", "unfortunately", "oops": `isSorryWord` in speech.js); focused in a high five's wind-up.
+  - By mood: sleepy asleep, happy in a grin, focused while thinking, neutral otherwise.
+  - The brows also lift a little with an upward look.
+- The rounded mouth is dropped while talking (speech shapes the mouth itself).
+- `mouthSmile` and `mouthRound` are pushed past what they were built for here (-1 and 1 with a small jaw). -1.4 and 1.5 were tried and crease the corners.
+- `scripts/face-rig.mjs` gates the mouth's shapes on the head's skin weight ("the face only, not the collar"). It now counts the bones hung from the head too, or a brow or a lock of hair would count as not-head.
 
 **Hands and shoulders**
 
@@ -243,9 +258,21 @@ Setup on a new machine:
 
 ## What the baseline shows (what the next phases fix)
 
-- The brows never move (Phase 5).
 
 ## Finished phases
+
+### Phase 5: brows and expressions (a build stage and code)
+
+- **Standing still the chibi looks the same.** The eyebrows now move, and with them the face shows what it is doing.
+- **Thinking:** the brows come down and in over half-shut eyes. Before, only the lids moved.
+- **As an answer starts (the "!"):** a flash of surprise: brows up, irises smaller.
+- **A question mark in the answer:** one brow goes up for a second.
+- **"Sorry", "unfortunately", "oops":** the inner ends of the brows go up and the smile flattens.
+- **Grin:** the brows lift with it. **Asleep:** they slacken. **Woken up:** a start, with a small round mouth.
+- **Peeking in, and the head-tilt fidget:** the curious brow.
+- To see them: `npm run dev`, open `/chibi-lab.html?live`, press the "face" camera button, then the buttons under "Hold an expression". "think, then answer" shows them in use.
+- Cost: two more joints and about 7 KB. No morph targets were added.
+
 
 ### Phase 4: hair and hood bounce (a build stage and code)
 
@@ -318,18 +345,12 @@ Setup on a new machine:
 
 ### Phase 3: model fixes (Node stages)
 
-- Stage order: source → hair-paint → smooth-weights → cuff-weights → hair-bones → fill-holes → face-rig → bake-ao → decimate → optimize → verify. (cuff-weights, hair-bones, fill-holes, face-rig and bake-ao exist; bake-ao must come after anything that changes the mesh.)
+- Stage order: source → hair-paint → smooth-weights → cuff-weights → extra-bones → fill-holes → face-rig → bake-ao → decimate → optimize → verify. (cuff-weights, extra-bones, fill-holes, face-rig and bake-ao exist; bake-ao must come after anything that changes the mesh.)
 - **hair-paint:** bake the under-hair shading into the texture.
 - **smooth-weights:** smooth the skin weights around the shoulders and elbows.
 - **decimate:** meshoptimizer `simplifyWithAttributes` writes `chibi-rigged-lite.glb` (about 30k triangles) for touch screens. The eye and mouth cores stay locked.
 - The lite model needs its own contact-shading bake (the values are per vertex).
 - Done already: the holes and the per-material looks (see "Looks" under "Finished phases"). No region texture was needed.
-
-### Phase 5: brows and expressions
-
-- The brow morphs (up and down per side, inner up) and `eyesWide` join the face rig's targets (`scripts/face-rig.mjs`, `TARGETS` in face-parts.js). Each target costs about 2.6 MB on the GPU, so combine where two always move together.
-- An `EXPRESSIONS` table in createChibi.js: surprised, worried, curious, focused, happy, sleepy.
-- Moods map to expressions: "!" or aha is surprised, "?" curious, "oops" worried, thinking focused.
 
 ### Phase 6: clips and the laptop (Blender)
 

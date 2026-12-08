@@ -13,7 +13,7 @@ import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { statSync } from "node:fs";
-import { TARGETS as MORPHS, PART_STEP } from "../src/chibi/face-parts.js";
+import { TARGETS as MORPHS, PART_STEP, BROWS } from "../src/chibi/face-parts.js";
 import { JIGGLE } from "../src/chibi/jiggle-parts.js";
 
 const BUDGET = { bytes: 1.9e6, triangles: 125000 };
@@ -147,15 +147,15 @@ check(rigFinal.opens.every((n, i) => Math.abs(n - rigBuilt.opens[i]) <= 0.02 * r
 check(openEdges(fp) === 0, `the compressed mesh has ${openEdges(fp)} open edges`);
 check(JSON.stringify(joints(fin)) === JSON.stringify(bj), "compression changed the joints");
 check(JSON.stringify(morphNames(fin)) === JSON.stringify(MORPHS), "compression lost the morph target names");
-// the bones the hair and hood bounce on (scripts/hair-bones.mjs), each with the point its spring moves and
-// something hanging from it
+// the bones scripts/extra-bones.mjs adds (the hair and hood bounce on theirs, the eyebrows move on theirs),
+// each with its tip and something hanging from it
 {
   const skinJoints = fin.getRoot().listSkins()[0].listJoints(), hung = new Map();
   const Jf = fp.getAttribute("JOINTS_0"), Wf = fp.getAttribute("WEIGHTS_0"), je = [], we = [];
   for (let i = 0; i < Jf.getCount(); i++) { Jf.getElement(i, je); Wf.getElement(i, we); for (let k = 0; k < 4; k++) if (we[k] > 0) hung.set(je[k], (hung.get(je[k]) ?? 0) + we[k]); }
-  for (const { name, parent } of JIGGLE) {
+  for (const { name, parent } of [...JIGGLE, ...BROWS.map((name) => ({ name, parent: "Head" }))]) {
     const at = skinJoints.findIndex((j) => j.getName() === name), node = skinJoints[at];
-    check(node, `no bone ${name} (scripts/hair-bones.mjs)`);
+    check(node, `no bone ${name} (scripts/extra-bones.mjs)`);
     if (!node) continue;
     check(node.getParentNode()?.getName() === `mixamorig:${parent}`, `${name} should hang from ${parent}`);
     const tip = node.getExtras()?.tip;

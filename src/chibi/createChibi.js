@@ -11,11 +11,12 @@ import { rigHand, poseHand, HANDS, HAND_KEYS } from "./hands.js";
 import { spring, stepSpring } from "./spring.js";
 import { rigJiggle, stepJiggle } from "./jiggle.js";
 import { JIGGLE } from "./jiggle-parts.js";
-import { visemeFor, durationOf, paceFor, isSelfWord } from "./speech.js";
+import { visemeFor, durationOf, paceFor, isSelfWord, isSorryWord } from "./speech.js";
+import { EXPRESSIONS, rigBrows, newLook, stepLook, poseBrows } from "./expressions.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
-const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.6 MB)
+const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.8 MB)
 
 // face uniforms (driven every frame). There's only ever one chibi, so these live at module level
 // alongside the cached model whose material references them.
@@ -26,6 +27,7 @@ const faceU = {
   uHappy: { value: 0 },  // eyesHappy: both lids meeting in an arch
   uMouth: { value: 0 },  // jawOpen
   uGaze: { value: new THREE.Vector2() }, // where the irises sit from their painted place (fractions of the height; + right, up)
+  uIris: { value: 1 },   // the irises' size (1: as painted; an expression changes it)
   ...lookUniforms(),     // how each material catches the light (looks.js)
 };
 
@@ -37,6 +39,7 @@ const JAW_TALK = 0.8;
 // A grin is a smile full of teeth: how far the jaw opens for it, how far the corners turn up, and the share
 // of the opening each row of teeth fills (the two rows meet, with a hairline between them)
 const GRIN = { jaw: 0.6, smile: 0.85, ...teethMeeting(0.6) };
+const OH_JAW = 0.3;   // how far the jaw opens for a surprised "oh"
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -172,6 +175,7 @@ function loadModel() {
       });
       model.userData.rest = restFrames(model); // every bone's rest pose, for clips (clips.js)
       model.userData.jiggle = rigJiggle(model); // the hair and the hood, on springs (jiggle.js)
+      model.userData.brows = rigBrows(model);   // the eyebrows (expressions.js)
       const arms = [rigArm(model, "Left"), rigArm(model, "Right")];
       const legs = [rigLeg(model, "Left"), rigLeg(model, "Right")];
       model.userData.rig = {
@@ -565,6 +569,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   let waveT = -1;                  // time into the wave, -1 when not playing
   let fiveT = -1, fiveHit = false; // time into the high five (-1: not playing); contact reaction fired
   let grinUntil = 0, grinK = 0;    // happy face (^ ^ and a toothy grin), held until grinUntil
+  // expression (expressions.js): the face as it is now, and one held for a moment over the mood's own
+  const look = newLook();
+  let expressing = "neutral", expressUntil = 0, expression = "neutral", oh = 0;
+  function express(name, sec) { expressing = name; expressUntil = now + sec; }
   let lean = 0;                    // forward lean into the slap
   let talkLean = 0;                // leaning in while talking
   const _px = new THREE.Vector2(), _px2 = new THREE.Vector2();
@@ -631,14 +639,14 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   function grin(sec) { grinUntil = Math.max(grinUntil, now + sec); }
   function startFidget(name) {
     fidget = name; fidgetT = 0; fidgetSide = rand() < 0.5 ? -1 : 1;
-    if (name === "tilt") nudge(0.6);
+    if (name === "tilt") { nudge(0.6); express("curious", FIDGET_LEN.tilt - 0.3); }
   }
   // any sign of the visitor: wake up (with a start) and hold off fidgeting for a bit
   function wake() {
     const t = now;
     lastActive = t;
     nextFidget = Math.max(nextFidget, t + 4);
-    if (asleep) { asleep = false; hop(0.5); nudge(-1.2); }
+    if (asleep) { asleep = false; hop(0.5); nudge(-1.2); express("surprised", 0.7); }
   }
   function nudge(amount = 1) { nodVel += 3.5 * amount; }
 
@@ -668,10 +676,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       gesture = ch === "?" ? GESTURES.shrug : GESTURES.rest;
       nextGesture = t + 0.7;
       if (ch === "!") grin(0.35);
+      if (ch === "?") express("curious", 1);
       if (rand() < 0.5 && blinkT < 0) blinkT = 0;
     } else if (/[,;:]/.test(ch)) newPhrase(0.5);
     else if (/[\p{L}\d]/u.test(ch) && (i === 0 || /\s/.test(speech[i - 1]))) { // a word starts
       const word = speech.slice(i).match(/^[\p{L}\d']+/u)?.[0] ?? "";
+      if (isSorryWord(word)) express("worried", 1.4);
       if (isSelfWord(word)) { gesture = GESTURES.chest; nextGesture = t + 0.9; }
       else if (t >= nextGesture) {
         let g;
@@ -747,7 +757,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     if (asleep) { wake(); return; }
     if (arm) {
       fiveArm = palmArm = arm; fiveHit0 = aimAt(arm, px);
-      fiveT = 0; fiveHit = false;
+      fiveT = 0; fiveHit = false; express("focused", 0.5);
       return;
     }
     if (hit) spin();
@@ -863,6 +873,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         e.x = e.x0 + track(PEEK.slide, e.t);
         enterYaw = PEEK_YAW;
         if (at(1.2) && blinkT < 0) blinkT = 0;                          // settling in for a look
+        if (at(1.2)) express("curious", 1.1);                           // who's there?
         if (at(2.05) && blinkT < 0) { blinkT = 0; doubleBlink = true; } // curious double blink
         if (at(2.3)) grin(1);                                           // there you are
         if (e.t >= PEEK_OUT) { e.phase = "walk"; e.tOut = e.t; e.leanOut = peekLean; e.v = 0.9; }
@@ -926,7 +937,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       }
     }
     // thinking: eyes half-lidded while pondering
-    const lidsDown = debugFace?.blink ?? Math.max(blink, mood === "thinking" ? 0.3 : 0, sleepK);
+    const lidsDown = debugFace?.blink ?? Math.max(blink, look.lids, sleepK);
     grinK = lerp(grinK, t < grinUntil ? (mood === "idle" ? 1 : mood === "talking" ? 0.6 : 0) : 0, 1 - Math.exp(-dt * 12));
     const happy = debugFace?.happy ?? grinK * (1 - sleepK);   // eyes shut in happy arches, and a toothy grin
 
@@ -1016,6 +1027,14 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     stepSpring(gaze.x, gx, 9, 0.85, dt); stepSpring(gaze.y, gy, 9, 0.85, dt);
     faceU.uGaze.value.set(gaze.x.x, gaze.y.x);
 
+    // expression: one held for a moment, else the mood's own. The brows also go up a little with the eyes.
+    expression = debugFace?.expression ?? (t < expressUntil ? expressing
+      : sleepK > 0.5 ? "sleepy" : happy > 0.5 ? "happy" : mood === "thinking" ? "focused" : "neutral");
+    // (the dev handle may also hold a recipe of its own: setFace({ expression: { lift: [0.1, 0.1], o: 1 } }))
+    stepLook(look, EXPRESSIONS[expression] ?? { ...EXPRESSIONS.neutral, ...expression }, 0.04 * clamp(gaze.y.x / GAZE.up, 0, 1), dt);
+    oh = lerp(oh, mood === "talking" ? 0 : look.o, 1 - Math.exp(-dt * 14));   // (speech shapes the mouth itself)
+    faceU.uIris.value = look.iris;
+
     // the face's moving parts
     if (faceRig) {
       const w = faceRig.influences, at = faceRig.at;
@@ -1028,10 +1047,10 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       // mouth: the jaw by how open the sound is, the lips rounded or spread. A grin (see GRIN) is the mouth
       // part open with its corners turned up (mouthSmile) and full of teeth; a sound spoken through one keeps the smile
       const open = debugFace?.mouth ?? mouth, shape = debugFace?.lips ?? lips;
-      const jaw = w[at.jawOpen] = Math.max(JAW_TALK * open, GRIN.jaw * happy);
-      const round = w[at.mouthRound] = Math.max(-shape, 0) * (1 - happy);
+      const jaw = w[at.jawOpen] = Math.max(JAW_TALK * open, GRIN.jaw * happy, OH_JAW * oh * (1 - happy));
+      const round = w[at.mouthRound] = Math.max(-shape, oh, 0) * (1 - happy);
       w[at.mouthWide] = Math.max(shape, 0) * (1 - happy);
-      w[at.mouthSmile] = GRIN.smile * happy;
+      w[at.mouthSmile] = GRIN.smile * happy + look.smile * (1 - happy);
       // teeth: each row covers its share of the opening
       [w[at.teethShow], w[at.teethLower]] = teethWeights(jaw, round, Math.max(debugFace?.teeth ?? teeth, GRIN.upper * happy), Math.max((debugFace?.lower ?? lowTeeth) * (1 - happy), GRIN.lower * happy));
       faceU.uBlink.value = w[at.eyesBlink]; faceU.uHappy.value = w[at.eyesHappy]; faceU.uMouth.value = w[at.jawOpen];
@@ -1138,6 +1157,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       _q.setFromEuler(_e);
       poseBone(rig.neck, _q2.identity().slerp(_q, 0.4));
       poseBone(rig.head, _q2.identity().slerp(_q, 0.6));
+      poseBrows(model.userData.brows, look);
       // torso: the peek's lean curves up through the spine; walking, the pelvis rolls and twists with the
       // strides while the chest counter-twists, and the upper body pitches with speed changes
       const twist = legPose[0].hip * rig.legs[0].sign + legPose[1].hip * rig.legs[1].sign; // which side's leg is forward
@@ -1275,7 +1295,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       highFive: (x, y) => {
         const px = new THREE.Vector2(x, y), arm = canHighFive() && reachFor(px);
         if (!arm) return false;
-        fiveArm = palmArm = arm; fiveHit0 = aimAt(arm, px); fiveT = 0; fiveHit = false;
+        fiveArm = palmArm = arm; fiveHit0 = aimAt(arm, px); fiveT = 0; fiveHit = false; express("focused", 0.5);
         return true;
       },
       // --- deterministic lab (chibi-lab.html, scripts/shots.mjs) ---
@@ -1317,10 +1337,13 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         // where it's looking: the pointer (-1 .. 1), the head's pitch and yaw (rad), the eyes (-1 .. 1; + right, up)
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
         face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,
+        // the expression the face is easing toward, and the brows now (rad): [left, right] lift and tilt
+        expression, brows: { lift: look.lift.map((s) => +s.x.toFixed(3)), tilt: look.tilt.map((s) => +s.x.toFixed(3)) },
         // each bouncing part's swing from rest (rad): [side, up]
         jiggle: model && Object.fromEntries(model.userData.jiggle.map((s) => [s.def.name, s.swing.map((v) => +v.toFixed(4))])) }),
       // the bounce of the hair and hood (jiggle.js): { amount: 0 rigid .. 1 as tuned, hold: { hairFront: [side, up] (rad) } }; null lets go
       setJiggle: (v) => { debugJiggle = v; },
+      expressions: Object.keys(EXPRESSIONS), express,   // express(name, seconds): as an answer's "?" or an apology does
       jiggle: JIGGLE,
       // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
       // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
@@ -1361,6 +1384,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       wake();
       if (mood === "thinking") {
         aha?.remove();
+        express("surprised", 0.5);
         aha = document.createElement("div");
         aha.className = "aha"; aha.textContent = "!";
         container.appendChild(aha);

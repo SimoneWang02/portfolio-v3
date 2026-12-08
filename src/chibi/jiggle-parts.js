@@ -1,5 +1,5 @@
 // The parts of the chibi that bounce after it: the hair, in four lobes, and the back of the hood. Each is a
-// bone that scripts/hair-bones.mjs adds to the model, with the skin weights that hang the part from it, and
+// bone that scripts/extra-bones.mjs adds to the model, with the skin weights that hang the part from it, and
 // that src/chibi/jiggle.js swings on a spring every frame, once the pose is set. Shared by the two.
 //
 // Each lobe of hair turns about the middle of the head, so it slides over the skull like a loose cap and

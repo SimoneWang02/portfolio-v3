@@ -125,6 +125,7 @@ export function addFace(material, faceU) {
       .replace("#include <common>", `#include <common>
         uniform float uMouth, uBlink, uHappy;   // how far the jawOpen, eyesBlink and eyesHappy targets are applied
         uniform vec2 uGaze;
+        uniform float uIris;
         uniform vec3 uBMin; uniform vec3 uBMax;
         varying vec3 vFace; varying vec3 vFaceN;
         #ifdef USE_FACE_PARTS
@@ -183,7 +184,7 @@ export function addFace(material, faceU) {
 
           vec2 asp = vec2((uBMax.x - uBMin.x) / (uBMax.y - uBMin.y), 1.0);              // the iris is round on the model
           vec2 q = (vFace.xy - c - irisAt) * asp - uGaze;
-          float d = length(q) / IRIS_RADIUS, e = max(0.035, aa / IRIS_RADIUS);
+          float d = length(q) / (IRIS_RADIUS * uIris), e = max(0.035, aa / (IRIS_RADIUS * uIris));
           // the iris: a dark pupil, a ring that glows a little toward the bottom (light through the cornea),
           // darker again at its rim
           vec3 ring = IRIS_RING * (1.0 + 2.2 * smoothstep(0.1, -1.0, q.y / IRIS_RADIUS));

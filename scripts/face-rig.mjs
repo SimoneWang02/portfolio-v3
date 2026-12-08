@@ -40,6 +40,7 @@ if (extra.length) throw new Error(`face-rig: unexpected attributes ${extra.join(
 const [P, N, UV, J, WT] = SEMS.map((s) => Array.from(prim.getAttribute(s).getArray()));
 let T = Array.from(prim.getIndices().getArray());
 const HEAD = doc.getRoot().listSkins()[0].listJoints().findIndex((j) => /Head$/.test(j.getName()));
+const ON_HEAD = new Set(doc.getRoot().listSkins()[0].listJoints().map((j, i) => (i === HEAD || /Head$/.test(j.getParentNode()?.getName() ?? "") ? i : -1)));
 const before = { vertices: P.length / 3, triangles: T.length / 3 };
 
 const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -390,7 +391,8 @@ function eyeMoves(e, v, x, y, z) {
   }
   return null;   // the eyeball
 }
-const headWeight = (v) => { let w = 0; for (let k = 0; k < 4; k++) if (J[v * 4 + k] === HEAD) w += WT[v * 4 + k]; return w; };
+// (the head's own weight and that of the bones hung from it: the hair's and the brows')
+const headWeight = (v) => { let w = 0; for (let k = 0; k < 4; k++) if (ON_HEAD.has(J[v * 4 + k])) w += WT[v * 4 + k]; return w; };
 // (side: +1 above the lip line, -1 below it)
 function mouthMoves(v, x, y, z, side) {
   const u = (x - mx) / hw, a = Math.abs(u), d = y - seam(x);

@@ -1,4 +1,4 @@
-// The bounce of the hair and the hood (the parts in jiggle-parts.js; scripts/hair-bones.mjs adds their bones).
+// The bounce of the hair and the hood (the parts in jiggle-parts.js; scripts/extra-bones.mjs adds their bones).
 // Each part's weight is a point on a spring: it is pulled toward where the part would sit if it were rigid,
 // so when the head hops, spins or turns it lags, overshoots and settles. The bone is then turned so that the
 // part points at it. The point lives in world space, which is what makes every kind of movement swing it.
