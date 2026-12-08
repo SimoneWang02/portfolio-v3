@@ -9,6 +9,8 @@ import { rigBone, poseBone } from "./rig.js";
 import { createPacer } from "./pacer.js";
 import { rigHand, poseHand, HANDS, HAND_KEYS } from "./hands.js";
 import { spring, stepSpring } from "./spring.js";
+import { rigJiggle, stepJiggle } from "./jiggle.js";
+import { JIGGLE } from "./jiggle-parts.js";
 import { visemeFor, durationOf, paceFor, isSelfWord } from "./speech.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
@@ -169,6 +171,7 @@ function loadModel() {
         if (d && TARGETS.every((name) => name in d)) faceRig = { influences: o.morphTargetInfluences, at: d };
       });
       model.userData.rest = restFrames(model); // every bone's rest pose, for clips (clips.js)
+      model.userData.jiggle = rigJiggle(model); // the hair and the hood, on springs (jiggle.js)
       const arms = [rigArm(model, "Left"), rigArm(model, "Right")];
       const legs = [rigLeg(model, "Left"), rigLeg(model, "Right")];
       model.userData.rig = {
@@ -1181,6 +1184,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     const sq = THREE.MathUtils.clamp(squash.x, 0.75, 1.3);
     body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
     root.position.y = y;
+    // the hair and the hood swing after everything else has moved (reduced motion: they stay put)
+    if (model) stepJiggle(model.userData.jiggle, dt, debugJiggle?.amount ?? (reduceMotion ? 0 : 1), debugJiggle?.hold);
     placeAttachments();
     const lift = Math.max(0, y) / 0.35;                 // 0 on the ground .. 1 at the top of a hop
     blob.visible = !!model;
@@ -1256,7 +1261,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   resizeObserver.observe(container);
 
   // dev-only handle for poking at poses from the console / test scripts
-  let debugFace = null, debugShoulder = null, debugHand = null, debugArm = null;
+  let debugFace = null, debugShoulder = null, debugHand = null, debugArm = null, debugJiggle = null;
   if (import.meta.env.DEV) {
     window.__chibi = {
       setMood: (m) => { mood = m; }, setFace: (f) => { debugFace = f; }, camera, renderer,
@@ -1311,7 +1316,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null,
         // where it's looking: the pointer (-1 .. 1), the head's pitch and yaw (rad), the eyes (-1 .. 1; + right, up)
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
-        face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep }),
+        face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,
+        // each bouncing part's swing from rest (rad): [side, up]
+        jiggle: model && Object.fromEntries(model.userData.jiggle.map((s) => [s.def.name, s.swing.map((v) => +v.toFixed(4))])) }),
+      // the bounce of the hair and hood (jiggle.js): { amount: 0 rigid .. 1 as tuned, hold: { hairFront: [side, up] (rad) } }; null lets go
+      setJiggle: (v) => { debugJiggle = v; },
+      jiggle: JIGGLE,
       // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
       // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
       looks: LOOKS,

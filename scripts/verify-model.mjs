@@ -14,8 +14,9 @@ import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { statSync } from "node:fs";
 import { TARGETS as MORPHS, PART_STEP } from "../src/chibi/face-parts.js";
+import { JIGGLE } from "../src/chibi/jiggle-parts.js";
 
-const BUDGET = { bytes: 1.75e6, triangles: 125000 };
+const BUDGET = { bytes: 1.9e6, triangles: 125000 };
 
 const [, , srcPath, builtPath, finalPath] = process.argv;
 await MeshoptDecoder.ready;
@@ -146,6 +147,22 @@ check(rigFinal.opens.every((n, i) => Math.abs(n - rigBuilt.opens[i]) <= 0.02 * r
 check(openEdges(fp) === 0, `the compressed mesh has ${openEdges(fp)} open edges`);
 check(JSON.stringify(joints(fin)) === JSON.stringify(bj), "compression changed the joints");
 check(JSON.stringify(morphNames(fin)) === JSON.stringify(MORPHS), "compression lost the morph target names");
+// the bones the hair and hood bounce on (scripts/hair-bones.mjs), each with the point its spring moves and
+// something hanging from it
+{
+  const skinJoints = fin.getRoot().listSkins()[0].listJoints(), hung = new Map();
+  const Jf = fp.getAttribute("JOINTS_0"), Wf = fp.getAttribute("WEIGHTS_0"), je = [], we = [];
+  for (let i = 0; i < Jf.getCount(); i++) { Jf.getElement(i, je); Wf.getElement(i, we); for (let k = 0; k < 4; k++) if (we[k] > 0) hung.set(je[k], (hung.get(je[k]) ?? 0) + we[k]); }
+  for (const { name, parent } of JIGGLE) {
+    const at = skinJoints.findIndex((j) => j.getName() === name), node = skinJoints[at];
+    check(node, `no bone ${name} (scripts/hair-bones.mjs)`);
+    if (!node) continue;
+    check(node.getParentNode()?.getName() === `mixamorig:${parent}`, `${name} should hang from ${parent}`);
+    const tip = node.getExtras()?.tip;
+    check(Array.isArray(tip) && tip.length === 3 && Math.hypot(...tip) > 0.01, `${name} has lost its tip (the bone's extras)`);
+    check((hung.get(at) ?? 0) > 50, `hardly anything hangs from ${name} (${(hung.get(at) ?? 0).toFixed(1)} vertices' worth)`);
+  }
+}
 const used = fin.getRoot().listExtensionsUsed().map((e) => e.extensionName);
 for (const ext of ["EXT_meshopt_compression", "EXT_texture_webp"]) check(used.includes(ext), `${finalPath} doesn't use ${ext}`);
 const aoFinal = occlusion(fp, finalPath);

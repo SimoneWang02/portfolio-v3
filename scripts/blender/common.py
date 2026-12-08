@@ -13,7 +13,8 @@ import bpy
 from mathutils import Vector
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-BUILT_GLB = os.path.join(REPO, ".cache", "model", "2-cuff-weights.glb")  # the chibi before compression
+# the chibi before compression, with Mixamo's own skeleton only (the stages after this one add bones and parts)
+BUILT_GLB = os.path.join(REPO, ".cache", "model", "1-cuff-weights.glb")
 OUT_DIR = os.path.join(REPO, ".cache", "blender")
 
 

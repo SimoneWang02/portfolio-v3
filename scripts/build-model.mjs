@@ -3,13 +3,14 @@
 // .cache/model/, then gltf-transform compresses it into public/, and verify-model.mjs checks the result.
 // usage: node scripts/build-model.mjs
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const SOURCE = "models-src/chibi-rigged-source.glb";
 const OUT = "public/chibi-rigged.glb";
 const STAGES = [
   "scripts/cuff-weights.mjs",  // pin the hoodie cuffs to the forearms
+  "scripts/hair-bones.mjs",    // bones for the hair and the hood to bounce on, and the weights that hang them there
   "scripts/fill-holes.mjs",    // close the slivers at the lash lines, drop loose specks
   "scripts/face-rig.mjs",      // eyelids, lips, the inside of the mouth and the teeth as real geometry, with their morph targets
   "scripts/bake-ao.mjs",       // contact shading, per vertex (last: after anything that changes the mesh)
@@ -17,6 +18,8 @@ const STAGES = [
 
 const dir = ".cache/model";
 mkdirSync(dir, { recursive: true });
+// (a stage that has been renamed or moved would otherwise leave its old file behind for other scripts to find)
+for (const f of readdirSync(dir)) if (f.endsWith(".glb")) rmSync(join(dir, f));
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 
 let input = SOURCE;

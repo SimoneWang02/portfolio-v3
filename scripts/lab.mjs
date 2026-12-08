@@ -57,13 +57,14 @@ export async function startLab() {
       page.on("pageerror", (e) => console.error("page error:", e.message));
       page.on("console", (m) => { if (m.type() === "error") console.error("console:", m.text()); });
       await page.goto(url);
-      await page.evaluate(async (seed) => {
+      await page.evaluate(async ([seed, rigid]) => {
         await window.__chibiReady;
         await document.fonts.load("700 40px Fredoka").catch(() => {});
         await document.fonts.ready;
         const c = window.__chibi;
+        if (rigid) c.setJiggle({ amount: 0 });  // CHIBI_RIGID=1: the hair and hood don't bounce (to compare with shots from before they did)
         c.seed(seed); c.auto(false); c.skipEntrance(); c.step(0.5); // settle into the rest pose
-      }, seed);
+      }, [seed, !!process.env.CHIBI_RIGID]);
       return page;
     },
     // pose the camera (see __chibi.view) and redraw, ready for a screenshot
