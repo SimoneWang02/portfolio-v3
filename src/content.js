@@ -191,7 +191,7 @@ export const PROJECTS = [
       "The chibi and the conversation stay alive across pages in a React Router SPA, with the character shrinking into an animated corner companion away from the home page.",
     ],
     tags: ["React", "Three.js", "Laravel", "Filament"],
-    repo: "https://github.com/SimoneWang02/portfolio_v3",
+    repo: "https://github.com/SimoneWang02/portfolio-v3",
     url: "",
   },
   {
