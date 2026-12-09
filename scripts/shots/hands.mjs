@@ -15,7 +15,7 @@ export default {
   },
   shots: [
     { label: "idle", run: (c) => { c.step(1); }, views: ["rFront", "rOut", "lFront", "lOut"] },
-    { label: "thinking", run: (c) => { c.controls.think(); c.step(1.6); }, views: ["lFront", "l34", "top"] },
+    { label: "thinking", run: (c) => { c.setLaptop(false); c.controls.think(); c.step(1.6); }, views: ["lFront", "l34", "top"] },   // (the hand at the chin: no laptop)
     { label: "wave", run: (c) => { c.wave(); c.step(0.95); }, views: ["rFront", "r34", "top"] },
     {
       label: "high-five",
@@ -30,5 +30,7 @@ export default {
     { label: "explain", run: (c) => { c.gesture("explainL"); c.step(1.2); }, views: ["lFront", "l34"] },
     { label: "sleep", run: (c) => { c.sleep(); c.step(4); }, views: ["rFront", "lFront"] },
     { label: "hop-apex", run: (c) => { c.hop(1); c.step(0.31); }, views: ["rFront", "top"] },
+    // the laptop on one palm, the other hand on its keys
+    { label: "laptop", run: (c) => { c.controls.think(); c.step(2.5); }, views: ["lFront", "rFront", "top"] },
   ],
 };

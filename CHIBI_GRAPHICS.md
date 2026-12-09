@@ -1,6 +1,6 @@
 # Improving the chibi's graphics and animation
 
-The plan and where it stands, as a handoff. The goal is smoother animation and a better-looking chibi, using Blender (driven headless by committed scripts) alongside the code. Four areas: a more expressive face, posed hands and shoulders, hair and hood that bounce, and a cleaner, lighter model. Baked clips are allowed: a Mixamo dance or celebrate, emotes keyed by script in Blender (stretch-and-yawn, celebrate), and a laptop the chibi types on while thinking.
+The plan and where it stands, as a handoff. The goal is smoother animation and a better-looking chibi, using Blender (driven headless by committed scripts) alongside the code. Four areas: a more expressive face, posed hands and shoulders, hair and hood that bounce, and a cleaner, lighter model. Baked clips are allowed: a Mixamo dance or celebrate, emotes keyed by script in Blender (stretch-and-yawn, celebrate), and a laptop the chibi types on while thinking. (Of those three the laptop is in; the emotes and the Mixamo clips were tried and dropped: see below.)
 
 How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in, GLB out); Blender does the motion, the laptop prop, the FBX for Mixamo and preview renders. Each phase ends with a screenshot grid to review before the next one starts.
 
@@ -16,20 +16,40 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | 3 | A lighter model for phones (the other model fixes turned out not to be needed) | **Done (2026-12-08)** |
 | 4 | Hair and hood bounce | **Done (2026-12-08)** |
 | 5 | Brows and facial expressions | **Done (2026-12-08)** |
-| 6 | Blender clips and the laptop | To do; needs the Mixamo clips below |
+| 6 | The laptop | **Done (2026-12-08)**. The laptop is in, made in code. A stretch and yawn, a cheer, a dance and a pipeline for Mixamo clips were built too, and taken out again the same day (see below) |
 | 7 | Update the site copy that describes the chibi | To do |
 
-**Working order for the rest (asked for on 2026-12-08: "do everything"):** Phase 3's mesh fixes where a defect shows, then Phase 4, then Phase 5, then Phase 3's lite model (last of the model work, so it is built once with the hair bones and brow targets in it), then Phase 6 as far as it goes without the Mixamo clips (the scripted emotes and the laptop), then Phase 7. Nothing is committed or pushed without the user saying so: each finished phase is saved as a snapshot off the branch (`git log refs/phases/<name>`), so that they can become one commit per phase later.
+**Working order for the rest (asked for on 2026-12-08: "do everything"):** Phase 3's mesh fixes where a defect shows, then Phase 4, then Phase 5, then Phase 3's lite model (last of the model work, so it is built once with the hair bones and brow targets in it), then Phase 6 as far as it goes without the Mixamo clips (the scripted emotes and the laptop), then Phase 7. Each of these phases is one commit on the branch (made on 2026-12-08, when the user asked for them).
 
 Phase 0 only added tools and refactors (screenshot diffs show the refactors render the same as before). Phase 1 is the first visible change in motion, and the looks are the first visible change standing still: see "Finished phases" below.
 
-## To do by hand: Mixamo clips (needed for Phase 6 only)
+## Emotes and Mixamo clips: tried, taken out
 
-1. Make the FBX: `node scripts/blender/run.mjs scripts/blender/smoke.py` writes `.cache/blender/chibi-for-mixamo.fbx` (about 7.7 MB, textures embedded).
-2. On mixamo.com, **Upload Character** and pick that file. It should recognize the existing `mixamorig` skeleton. If it asks for markers instead, the FBX needs another look.
-3. Pick 1-2 clips: a short, bouncy dance, and a celebrate (for example "Victory" or "Cheering"). Raise the **Character Arm-Space** slider until the hands stop passing through the big head.
-4. Download as FBX Binary, **Without Skin**, 60 fps, keyframe reduction none.
-5. Put the files in `models-src/mixamo/`. It's gitignored: Mixamo's terms cover using the motion in a project, not sharing the raw files, and this repo is public.
+**Decided on 2026-12-08: no Mixamo clips.** Mixamo's clips are motion capture of adult bodies: on a big head and short limbs the hands pass through the head and the feet slide, and smooth mocap would sit oddly next to moves that are all snap and spring. This is a judgement, not a test: no real Mixamo clip has been on the chibi.
+
+**Decided the same day: no stretch, cheer or dance made in code either.** All three were built (a stretch and yawn before dozing off, a cheer after three spins in a row, a dance on a compliment in the chat), looked at, and taken out: they looked weird (the user's call, and the frame strips agree). Every one snapped through a T-pose on its way into and out of the raised pose, and the stretch, both fists held by the ears, did not read as a stretch. An arm pose here is five numbers on a spring: enough for a wave or a talking gesture, not for a move that has to be acted.
+
+**The pipeline for clips went with them** (also the user's call: nothing was left to use it). It was built and tested with a stand-in clip made in Blender, never with a real Mixamo file:
+
+- `scripts/blender/retarget_mixamo.py` put each Mixamo FBX on the chibi's own skeleton, and `npm run build-clips` compressed the lot into `public/chibi-clips.glb` with a list of the clips in `src/chibi/clip-list.js`.
+- createChibi.js blended a clip over the live pose, and started one on a compliment in the chat or after three spins in a row.
+- The stand-in's numbers: retargeted frames within 7e-7 of the height of the file's; 296 KB raw, 56 KB compressed for 3 s; compressed against uncompressed within 3e-5 of the height.
+
+**All of it is kept in one commit, `refs/kept/with-emotes`,** with the full notes and the steps for Mixamo's site in its `CHIBI_GRAPHICS.md`. That ref exists only on the machine it was made on: it is not on the branch and was not pushed.
+
+What stays from Phase 0: `npm run clip-proof` and `src/chibi/clips.js` (a clip's rotations play correctly on the site's skeleton), and the FBX export in `smoke.py`. `models-src/mixamo/` is still gitignored: Mixamo's terms cover using the motion in a project, not sharing the raw files, and this repo is public.
+
+**What it taught, for whoever tries again:**
+
+- Between arms down and arms up, the arm spring eases the pose's numbers, and the arm passes straight out to the side: a T-pose for a few frames, each way. A move like that needs keys in between, or an arc.
+- The legs are short: a lifted knee needs 0.85 rad at the hip and 1.5 at the knee to show at all.
+- Hops inside a move have to be timed on the move's own clock, not with `later()`: a timer keeps real time while slow frames slow everything else down, and it never fires in the lab's stepped time.
+- The fists up by the head come within 0.03 of the hair, and the name tag, glued to the head, swings down behind the hair when the head tips far back.
+- A compliment arrives as a question, so the chibi is "thinking" while a move for it plays. The thinking mood hides the grin, aims the eyes and head up and aside, and sends a hand to the chin in the first frames: all three have to give way.
+- The retarget worked in world space: each bone's turn away from the file's rest pose, put on the chibi's bone. So the file's units, bone axes and frame rate don't matter, but its rest pose must be the chibi's T-pose. A file without a skin has no bind pose: its rest pose is whatever pose its bones are written in, and Blender's own FBX exporter writes the current frame's.
+- Blender's FBX importers set the scene's frame rate to the file's and start the keys at frame 1.
+- All clips as one animation in one file, with a list of where each starts and ends, avoids depending on how Blender's exporter splits actions.
+- A clip blended over the live pose by a weight eased in over 0.3 s and out over 0.45 s, with the neck and head taking half, kept the face looking where it was. The hips' travel over the floor has to come out of the clip, the bob and sway kept.
 
 ## Tools
 
@@ -83,6 +103,12 @@ Setup on a new machine:
 - It's played twice: as exported, and with every bone's local axes turned at random (rest pose, offsets and keys rewritten so the motion is the same), like a Mixamo skeleton would arrive.
 - Both land within 3e-7 of the skeleton's height of where Blender put each bone. The limit is 1e-4.
 
+### Hand clearance: `npm run clearance-check [-- --trace]`
+
+- Plays the laptop coming out and going away, and measures each frame how near any joint of either hand comes to the head (`src/chibi/clearance.js`). It fails if one comes within 0.02 (the chibi is 2 tall), or goes inside.
+- The wave and the chin tap are measured too, as notes: they touch the head on purpose.
+- `--trace` prints the nearest distance for every tenth of a second.
+
 ### Blender scripts: `node scripts/blender/run.mjs <script.py> [args]`
 
 - `common.py`: import the chibi, axis conversion (glTF is Y-up, Blender Z-up), preview camera and lights, rendering.
@@ -104,6 +130,8 @@ Setup on a new machine:
   - `setFace({ blink, happy, mouth, lips, teeth, lower, expression })`: hold any of the face's values (`null` lets go). `expression` is a name from `expressions`, or a recipe of your own to try: `{ lift: [0.1, 0.1], tilt: [0, 0], iris: 0.8, o: 1 }`. `express(name, seconds)` shows one for a moment, as an answer does; `viseme(letter, next)` gives the `{ open, lips, teeth, lower }` for a letter
   - `state()`: time, mood, entrance phase, where it's looking (`pointer`, `head`, `body`, `gaze`), `face`: the weight of each morph target right now, `expression` and `brows`, and `jiggle`: each bouncing part's swing
   - `setPointer`, `probe`, `capture`, `testClip(url, times)`
+  - `setLaptop(true / false / null)`: the laptop out, away, or left to the chibi.
+  - `clearance()`: how near each hand is to the head right now. `step(seconds, fps, false)` moves time on without drawing, for a script that only measures.
   - `setLook({ ao, hair, sheen, skin, eyes, debug })`: the strength of each look (0 is off; `looks` holds the defaults), and `debug` to show the materials (1), the contact shading (2), the hair band (3), the strand direction (4), the painted colour before any light (5) or the surface's direction (6). Also on the site in dev.
   - `stats()`: the screen's measured rate and how the drawn frames were spaced (also on the site in dev)
 - `scripts/lab.mjs` starts Vite and Chromium for the scripts.
@@ -111,6 +139,10 @@ Setup on a new machine:
 ## Things worth knowing
 
 **Determinism traps found while building the tests**
+
+- **The real page drawn in software runs in slow motion, but its clock doesn't.** Each frame moves the animation on by at most 0.05 s, and software GL draws only a few frames a second, so a 5 s entrance takes most of a minute; `state().t` keeps real time all the while. A script on the real page has to wait for what the chibi is doing (`state().enter`, `.laptop`, `.emote`, `.asleep`), never for a number of seconds.
+- **`state().enter` is null before the entrance starts as well as after it ends.** Wait for it to be set, then for it to clear.
+- **At phone size the chat starts folded away:** tap "Ask Me Anything!" before typing.
 
 - Google's font CDN serves two builds of Fredoka at random, with slightly different letter spacing ("Simone Wang" measures 925.25 px in one and 925.56 in the other). That moved the name tag's letters a third of a pixel between runs. The lab now keeps the first copy it downloads in `.cache/lab-fonts/`. Deleting that folder may fetch the other build: retake the baseline afterwards.
 - Headless Chrome sometimes sends the page a fake mouse move at the top-left corner, which turned the chibi's head mid-shot. The lab ignores real mouse input; scripts aim the gaze with `setPointer`. On the site it still follows the pointer.
@@ -260,6 +292,16 @@ Setup on a new machine:
   - This is the same convention as `poseBone()` in `createChibi.js`.
 - three's `AnimationMixer` isn't used: when blending, it mixes against the value bones held when it first bound to them, not the live procedural pose of this frame.
 
+**The laptop (`src/chibi/laptop.js`, `src/chibi/clearance.js`)**
+
+- **The laptop is built in code** (`makeLaptop`: two rounded slabs, a keyboard and a screen drawn on canvases, about 700 triangles), not in Blender (`laptop.py`). The typing is the fingers drumming on the hand's own springs.
+- **The laptop rides on the carrying hand, in the body's frame,** and stays level: it turns, hops and squashes with the body, but doesn't wobble with the wrist. It scales in from the hand on a spring, and is drawn for 3 frames at mount so its shader is compiled before it is first needed.
+- **At the laptop the body turns half a radian aside** (`LAPTOP_TURN`), so the visitor sees the screen's back and the face both. Held in front, the lid covered the mouth and chin.
+- **The head only goes down to the screen 0.3 s after the laptop comes out** (`HEAD_DOWN_AFTER`). Before that the hand is still leaving the chin, and the head came down onto it (the clearance check found this: 0.15 inside).
+- **A question asked while the chibi is still walking in gets no laptop until it stands in its place.** Found on the real page: it peeked round the edge of the stage holding a laptop.
+- **Clearance** (`clearance.js`): the head is every triangle with a corner weighted mostly to the head's bone or one under it, where the skeleton and the morph targets put it this frame. A hand's joint is inside if at least two of three rays from it cross the head's surface an odd number of times. One ray is not enough: from under the chin a ray going up enters through the open neck.
+- **Reduced motion:** the laptop still comes out.
+
 **Blender under WSL**
 
 - EEVEE segfaults headless (EGL_BAD_MATCH) unless forced onto software GL (`GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1`). Previews use Cycles on the CPU (under a second at 300×400).
@@ -275,6 +317,19 @@ Setup on a new machine:
 
 
 ## Finished phases
+
+### Phase 6: the laptop (code)
+
+- **Standing still the chibi looks the same.** One thing is new:
+- **The laptop:** ask something in the chat. After 0.6 s of pondering with the hand at the chin, the chibi turns aside, a laptop pops out on one palm, and it types with the other hand, looking down the screen and glancing up now and then. It puts it away as the answer starts.
+- **A stretch and yawn, a cheer and a dance were built, and taken out again** (see "Emotes and Mixamo clips: tried, taken out" above). Leaving the site alone, a compliment in the chat and three spins in a row do what they did before this phase: it dozes off, it answers, it spins.
+- **The pipeline for Mixamo clips was built, tested with a stand-in clip, and taken out too** (same section).
+- To see it without waiting: `npm run dev`, `/chibi-lab.html?live`, the buttons under "The laptop".
+- **Different from the plan:** the laptop is made in code, not in Blender (why: "The laptop" above), and nothing keyed in Blender or taken from Mixamo is on the site.
+- The old `thinking` shots hold the laptop away, so they still show the hand at the chin; the laptop has shots of its own at the end of the `baseline` and `hands` lists.
+- New check: `npm run clearance-check` (hands clear of the head in every frame at the laptop: nearest 0.18).
+- **Checked on the real page too** (not only the lab), at computer and phone size, typing into the real chat with its backend faked in the test browser (nothing was sent to `/api/chat`): a question during the entrance, a question once it stands, the answers, a compliment (nothing special happens), then left alone until it dozed off, then woken with the mouse. The right model was fetched at each size, and there were no page errors or shader warnings.
+- Not checked: a real GPU or phone; an answer streamed by the real backend (the fake one answers in one piece).
 
 ### Phase 3: a lighter model for phones (two build stages and the loader)
 
@@ -317,7 +372,7 @@ Setup on a new machine:
 - **Standing still with its eyes open and its mouth shut, the chibi looks the same.** Everything here shows when the face moves.
 - **Blink and sleep:** real upper lids come down over the eyes and close on the lower ones, with the lash line along their edge. Before, a shut eye was a thin painted line on a flat patch of skin colour.
 - **Thinking and looking down:** the lids are part-way down, as lids, with the eye still showing under them.
-- **Happy eyes (the wave, a high five, a compliment):** both lids meet in an arch.
+- **Happy eyes (the wave, a high five, a spin):** both lids meet in an arch.
 - **Mouth:** it opens for real. The lower lip and chin drop, the lips round for "o" and "u" and spread for "e" and "i", and inside there is a dark mouth, a tongue and teeth. Before, the open mouth was painted on the closed face.
 - **Teeth:** ten upper and eight lower, each one shaped, styled as a clean white band. The upper row shows in a grin and in most open sounds; both rows show for "s", "z", "t", "d", "sh", "ch" and "i".
 - **Grin (the wave, a high five, a spin):** a smile full of teeth: the corners turn up and the two rows meet.
@@ -367,29 +422,18 @@ Setup on a new machine:
 - **Small motions:** the fingers trail the hand in the wave, flick open on a talking beat, bend back when the high five lands, and splay then clench through a hop.
 - **Gestures retuned:** the forearm now rolls (`twist`) so the palms turn up in the shrug and the explaining hand, and face each other when presenting. The hand on the chest now lies across it with the palm to it; it used to be held up in front, edge-on.
 
-## Remaining phases
+## Remaining
 
-### Phase 6: clips and the laptop (Blender)
+Phase 7 (copy) is left: `src/content.js` still gives the model's old size (1.7 MB) and says the face shader blinks the eyelids and moves the mouth. Plain hyphens only; keep "not modelled or animated by hand".
 
-- `retarget_mixamo.py` cleans up the Mixamo clips.
-- `emotes.py` keys stretch-and-yawn and celebrate.
-- `laptop.py` builds a ~300-triangle laptop with a typing loop.
-- `npm run build-clips` writes `public/chibi-clips.glb` (committed).
-- The runtime samples clips through `clips.js` at 60 fps, with bone masks and eased fades back into the live pose. Per frame: procedural pose, then clip, then head look-at, then jiggle.
-- **Triggers:** dance on a compliment or after a spin chain, stretch just before dozing off, the laptop when thinking lasts over 0.6 s. Reduced motion swaps the dance for a grin.
-- Check hand-to-head clearance automatically over every frame.
+Besides that, what is left needs a person:
 
-### Phase 7: copy
-
-- `src/content.js` (the "how it's built" text and size figure), `persona.md`, and `backend/evals/chibi.php` should mention Blender and Mixamo. Keep "not modelled or animated by hand".
-- The size figure is already out of date: `src/content.js` says the model is 1.2 MB, and since the face rig it is 1.7 MB. Fix it before this branch ships, even if the rest of the copy waits.
-- Plain hyphens only.
-- Rerun `php artisan chibi:eval --only=facts.this-site`.
+- A look on a real screen and a real phone (everything here was rendered with software GL): smoothness as described below, the lighter model on a phone, the laptop at page size.
 
 ## Checking each phase
 
 - `npm run optimize-model` (it ends with verify-model) and `npm run build`.
 - `npm run shots -- baseline`: states that shouldn't change must show no diff; the changed ones get reviewed by eye.
-- `npm run pacer-check` and `npm run clip-proof`.
+- `npm run pacer-check`, `npm run clip-proof` and `npm run clearance-check`.
 - Smoothness needs a real screen: `npm run dev`, open the site in Chrome with the GPU on, spin and hop the chibi for 10 s, then run `__chibi.stats()` in the console. On a 120 Hz screen `screenHz` should read about 120 with `drawEvery: 1`, and nearly all of `msBetweenDraws` should fall in `7-10`.
-- At the end, a full pass on the real site with `npm run dev`: entrance, chat with the preset chips (thinking, laptop, talking, aha), compliment and dance, idle, stretch, sleep and wake, high five, phone size.
+- At the end, a full pass on the real site with `npm run dev`: entrance, chat with the preset chips (thinking, laptop, talking, aha), idle, sleep and wake, high five, phone size.

@@ -10,6 +10,7 @@
     "optimize-model": "node scripts/build-model.mjs",
     "shots": "node scripts/shots.mjs",
     "clip-proof": "node scripts/clip-proof.mjs",
+    "clearance-check": "node scripts/clearance-check.mjs",
     "pacer-check": "node scripts/pacer-check.mjs"
   },
   "dependencies": {

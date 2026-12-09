@@ -12,6 +12,8 @@ import { spring, stepSpring } from "./spring.js";
 import { rigJiggle, stepJiggle } from "./jiggle.js";
 import { JIGGLE } from "./jiggle-parts.js";
 import { visemeFor, durationOf, paceFor, isSelfWord, isSorryWord } from "./speech.js";
+import { makeLaptop } from "./laptop.js";
+import { rigClearance, handClearance } from "./clearance.js";
 import { EXPRESSIONS, rigBrows, newLook, stepLook, poseBrows } from "./expressions.js";
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
@@ -49,6 +51,16 @@ const JAW_TALK = 0.8;
 // of the opening each row of teeth fills (the two rows meet, with a hairline between them)
 const GRIN = { jaw: 0.6, smile: 0.85, ...teethMeeting(0.6) };
 const OH_JAW = 0.3;   // how far the jaw opens for a surprised "oh"
+
+// --- the laptop (laptop.js): out once an answer has taken LAPTOP_AFTER seconds of thinking ---
+const LAPTOP_AFTER = 0.6;
+const HEAD_DOWN_AFTER = 0.3;                      // seconds from the laptop coming out to the head going down to it
+const LAPTOP_TURN = 0.5;                          // the body turns this far aside to work on it (rad)
+// the screen-left arm carries it on an upturned palm; the other hand types
+const CRADLE = { out: -0.05, fwd: 0.3, bend: 1.3, twist: -1.25, push: 0.5, hand: "offer" };
+const TYPING = { out: 0.05, fwd: 0.42, bend: 1.5, curl: -0.35, twist: 1.1, push: 0.5 };
+// where the middle of the keyboard sits from the carrying hand's wrist, in the body's frame
+const LAPTOP_AT = new THREE.Vector3(0.2, 0.05, 0.17);
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -480,6 +492,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       }
     });
     body.add(model);
+    laptop = makeLaptop(aniso);
+    body.add(laptop.group);
     onLoaded?.();
     if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
     else if (miniT) greet(); else startEntrance(); // plays even with reduced motion: it's brief, and the site's first impression
@@ -582,6 +596,11 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   const look = newLook();
   let expressing = "neutral", expressUntil = 0, expression = "neutral", oh = 0;
   function express(name, sec) { expressing = name; expressUntil = now + sec; }
+  // the laptop: made with the model, shown while working (see update)
+  let laptop = null, thinkStart = 0, workSide = 1, debugLaptop = null;
+  const laptopS = spring(0);
+  let workT = 0;                   // seconds at the laptop
+  let laptopWarm = 3;
   let lean = 0;                    // forward lean into the slap
   let talkLean = 0;                // leaning in while talking
   const _px = new THREE.Vector2(), _px2 = new THREE.Vector2();
@@ -829,6 +848,15 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       nextFidget = t + 7 + rand() * 8;
     }
 
+    // the laptop: out once a question has been pondered for a moment, away as the answer starts
+    // (not while it is still walking in: a question asked that early gets the laptop once it stands in its place)
+    const working = debugLaptop ?? (mood === "thinking" && !enter && t - thinkStart > LAPTOP_AFTER);
+    stepSpring(laptopS, working ? 1 : 0, working ? 4 : 7, working ? 0.5 : 1, dt);
+    workT = working ? workT + dt : 0;
+    // (it is also drawn for the first few frames, at no size: its shaders are compiled with the rest, not
+    // when it first comes out)
+    if (laptop) laptop.group.visible = laptopS.x > 0.02 || laptopWarm-- > 0;
+
     // breathing: a bob and a gentle stretch on the same cycle (the body stretches just ahead of rising)
     breathPh += dt * lerp(2.2, 1.3, sleepK);
     const breath = Math.sin(breathPh);
@@ -975,8 +1003,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
 
     // thinking: every couple of seconds glance to the other side or tap the chin
+    // (at the laptop: it looks up from the screen for a moment, the hand still)
     if (mood === "thinking" && t >= nextPonder) {
-      if (rand() < 0.6) thinkSide = -thinkSide; else tapT = 0;
+      if (!working && rand() < 0.6) thinkSide = -thinkSide; else tapT = 0;
       nextPonder = t + 1.6 + rand() * 1.4;
     }
     if (tapT >= 0) { tapT += dt; if (tapT > 0.7 || mood !== "thinking") tapT = -1; }
@@ -989,7 +1018,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // head targets
     let tp = -pointer.y * 0.35, ty = pointer.x * 0.5, tr = 0;   // with body yaw: ~45° max toward the chat
     const visitorP = tp, visitorY = ty;                         // the way to the pointer, whatever the head does next
-    if (mood === "thinking") {          // look up and off to one side, head tilted, pondering
+    const lookUp = working && tapT >= 0;   // at the laptop, but looking up from it for a moment
+    // (the head only comes down once the hand has left the chin for the laptop: HEAD_DOWN_AFTER)
+    const atScreen = working && !lookUp && workT > HEAD_DOWN_AFTER;
+    if (atScreen) {                     // head down at the screen
+      tp = 0.3 + Math.sin(t * 1.3) * 0.02; ty = -0.12 * workSide; tr = 0.05 * workSide;
+    } else if (mood === "thinking" || working) {   // look up and off to one side, head tilted, pondering
       tp = -0.2 + Math.sin(t * 1.3) * 0.03; ty = thinkSide * 0.3; tr = thinkSide * 0.22 + 0.06;
     } else if (mood === "talking") {    // eye contact, with the phrase's head pose; dips a little on open vowels
       tp = tp * 0.3 + talkHead.p + nod * 0.5 + mouth * 0.05;
@@ -1023,7 +1057,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       const noticed = 1 - THREE.MathUtils.smoothstep(-enter.x, 0.35, 0.85);
       aimY = bodyYaw.x * (1 - noticed); aimP += 0.1 * (1 - noticed);
     } else if (enter?.phase === "turn") aimY = 0;                                              // on the visitor
-    else if (mood === "thinking") { aimP = tp - 0.4; aimY = bodyYaw.x + ty + thinkSide * 0.45; } // up and off to the side
+    else if (atScreen) { aimP = tp + 0.45; aimY = bodyYaw.x + ty + Math.sin(t * 2.3) * 0.12; }  // down the screen, along its lines
+    else if (mood === "thinking" || working) { aimP = tp - 0.4; aimY = bodyYaw.x + ty + thinkSide * 0.45; } // up and off to the side
     else if (mood === "talking") { aimP = 1.7 * 0.3 * visitorP; aimY = 1.5 * (bodyYaw.x + 0.3 * visitorY); } // on the visitor, while the head gestures
     if (auto && t >= nextDrift) {
       const k = mood === "idle" && !asleep ? 1 : 0.4;
@@ -1071,6 +1106,14 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     if (mood === "talking") {
       [tl, tr2] = gesture;
       beatArm = gesture[0].fwd > gesture[1].fwd ? "left" : "right";   // beats go to the more raised hand
+    } else if (working) {
+      // at the laptop: one arm carries it, the other hand types (wandering over the keys, the fingers
+      // drumming in turn), and stops while the chibi looks up
+      const keys = lookUp ? 0 : 1, ph = t * 17;
+      const finger = (k) => 0.3 * keys * Math.max(0, Math.sin(ph + k * 2.1));
+      tl = CRADLE;
+      tr2 = { ...TYPING, out: TYPING.out + 0.07 * Math.sin(t * 1.9) * keys, bend: TYPING.bend + 0.04 * Math.sin(ph) * keys,
+        hand: { ...HANDS.type, index: HANDS.type.index + finger(0), middle: HANDS.type.middle + finger(1), ring: HANDS.type.ring + finger(2), thumb: HANDS.type.thumb + 0.5 * finger(1.5) } };
     } else if (mood === "thinking") {
       const tap = tapT >= 0 ? Math.sin(tapT * 28) * 0.12 * Math.sin(Math.PI * tapT / 0.7) : 0;
       tl = { out: -0.15, fwd: 0.75, bend: 2.3 + tap, lift: 0.55, push: 0.4, hand: "chin" }; // hand up at the chin (tapping it), that shoulder hunched
@@ -1091,8 +1134,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       tr2 = swing(tr2, k); tl = swing(tl, 1 - k);
       armS = [2.4, 0.5];  // loose enough that the hands trail the shoulders a little
     }
+    if (working) armS = [2.4, 0.8];
     let gestS = armS, gestArm = null;
-    if (mood === "thinking" && model) { gestArm = model.userData.rig.left; gestS = [4, 0.5]; }
+    if (mood === "thinking" && !working && model) { gestArm = model.userData.rig.left; gestS = [4, 0.5]; }
     if (debugArm?.left) tl = debugArm.left;
     if (debugArm?.right) tr2 = debugArm.right;
     // pointer cursor wherever a click does something (high five or spin). Only re-checked after the cursor
@@ -1155,7 +1199,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     // fingers: toward the pose's hand shape, a little springy
     for (const [hand, now, target] of [[handL, handLx, tl], [handR, handRx, tr2]]) {
-      const want = HANDS[target.hand] ?? HANDS.relaxed;
+      const want = (typeof target.hand === "object" ? target.hand : HANDS[target.hand]) ?? HANDS.relaxed;   // (a name, or the values themselves)
       for (const k of HAND_KEYS) now[k] = stepSpring(hand[k], k === "sway" ? target.sway ?? 0 : want[k], 5, 0.6, dt);
     }
 
@@ -1199,7 +1243,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // body follows pointer a little; sways while thinking
     // body: follows the pointer a little, leans in while talking (rolling with the head), sways while thinking
     // (while entering: turned toward the middle instead)
-    stepSpring(bodyYaw, enter ? enterYaw : pointer.x * 0.25 * (1 - sleepK) + (mood === "thinking" ? thinkSide * 0.08 + Math.sin(t * 1.5) * 0.04 : 0),
+    // (at the laptop: turned aside, so the visitor sees it and the face both)
+    stepSpring(bodyYaw, enter ? enterYaw : working ? workSide * LAPTOP_TURN + pointer.x * 0.08
+      : pointer.x * 0.25 * (1 - sleepK) + (mood === "thinking" ? thinkSide * 0.08 + Math.sin(t * 1.5) * 0.04 : 0),
       enter ? yawFreq : 1, enter ? 0.75 : 0.7, dt);
     talkLean = lerp(talkLean, mood === "talking" ? 0.035 : 0, 1 - Math.exp(-dt * 4));
     // YXZ: pitch and roll are about the body's own axes, whichever way it's turned
@@ -1247,6 +1293,14 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     const tagScale = Math.max(0, 1 - miniK * 1.6) * Math.max(0, tagS.x); // gone well before the box is done shrinking
     tag.group.scale.setScalar(tagScale);
     tag.group.visible = tagScale > 0.01 && !debugView?.noTag;
+    // the laptop rides on the carrying hand: level, its keys toward the chibi, in the body's frame (so it
+    // turns, hops and squashes with the body)
+    if (laptop?.group.visible) {
+      body.worldToLocal(model.userData.rig.left.hand.bone.getWorldPosition(_v));
+      laptop.group.position.copy(_v).add(LAPTOP_AT);
+      laptop.group.rotation.set(0, Math.PI, 0);
+      laptop.group.scale.setScalar(Math.max(laptopS.x, 0.001));
+    }
     // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes
     if (asleep || mood === "thinking" || aha) {
       toPx(headBone.getWorldPosition(_v).add(_v2.set(0.45, 0.55, 0)), _px);
@@ -1309,8 +1363,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       },
       // --- deterministic lab (chibi-lab.html, scripts/shots.mjs) ---
       pause: (on = true) => { paused = on; if (!on) clock.getDelta(); },
-      // advance `sec` seconds in fixed steps, then draw once
-      step: (sec, fps = 60) => { for (let i = Math.round(sec * fps); i > 0; i--) update(1 / fps); draw(); return now; },
+      // advance `sec` seconds in fixed steps, then draw once (or not: `show` false, for a script that only measures)
+      step: (sec, fps = 60, show = true) => { for (let i = Math.round(sec * fps); i > 0; i--) update(1 / fps); if (show) draw(); return now; },
       seed: (n) => { rand = mulberry32(n); },
       auto: (on) => { auto = on; if (!on) { blinkT = -1; fidget = null; } },
       skipEntrance: () => { if (enter) endEntrance(); tagS.x = 1; tagS.v = 0; bodyYaw.x = bodyYaw.v = 0; },
@@ -1347,12 +1401,17 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
         face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,
         // the expression the face is easing toward, and the brows now (rad): [left, right] lift and tilt
+        laptop: +laptopS.x.toFixed(3),
         expression, brows: { lift: look.lift.map((s) => +s.x.toFixed(3)), tilt: look.tilt.map((s) => +s.x.toFixed(3)) },
         // each bouncing part's swing from rest (rad): [side, up]
         jiggle: model && Object.fromEntries(model.userData.jiggle.map((s) => [s.def.name, s.swing.map((v) => +v.toFixed(4))])) }),
       // the bounce of the hair and hood (jiggle.js): { amount: 0 rigid .. 1 as tuned, hold: { hairFront: [side, up] (rad) } }; null lets go
       setJiggle: (v) => { debugJiggle = v; },
       expressions: Object.keys(EXPRESSIONS), express,   // express(name, seconds): as an answer's "?" or an apology does
+      // setLaptop(true | false): hold the laptop out or away whatever the mood, null lets go
+      setLaptop: (on) => { debugLaptop = on; },
+      // how near each hand is to the head right now (clearance.js; scripts/clearance-check.mjs)
+      clearance: () => { scene.updateMatrixWorld(true); return handClearance(model.userData.clearance ??= rigClearance(model)); },
       jiggle: JIGGLE,
       // strengths of the material looks (looks.js): { ao, hair, sheen, skin, eyes } from 0 (off) up, and
       // `debug` (1: materials, 2: contact shading, 3: hair band, 4: strand direction)
@@ -1386,7 +1445,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     think() {
       wake(); mood = "thinking";
       speech = ""; speechPos = 0;
-      thinkSide = rand() < 0.5 ? -1 : 1; nextPonder = now + 1.2;
+      thinkSide = workSide = rand() < 0.5 ? -1 : 1; nextPonder = now + 1.2;
+      thinkStart = now;
     },
     // first streamed chunk arrived: "aha!"
     startTalking() {
@@ -1431,6 +1491,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       renderer.domElement.removeEventListener("click", onClick);
       resizeObserver.disconnect();
       tag.dispose();
+      if (laptop) { body.remove(laptop.group); laptop.dispose(); }
       zzz.remove(); thoughts.remove(); aha?.remove();
       if (model) body.remove(model); // keep the cached model itself alive for the next mount
       envMap.dispose(); pmrem.dispose();

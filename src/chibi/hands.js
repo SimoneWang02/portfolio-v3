@@ -26,6 +26,7 @@ export const HANDS = {
   chin: { thumb: 0.3, index: 0.6, middle: 0.72, ring: 0.82, pinky: 0.9, spread: -0.5, opp: 0.3 },         // a loose fist under the chin
   fist: { thumb: 0.8, index: 0.95, middle: 1, ring: 1, pinky: 1, spread: -0.6, opp: 0.7 },
   point: { thumb: 0.6, index: 0.05, middle: 0.95, ring: 1, pinky: 1, spread: -0.3, opp: 0.6 },
+  type: { thumb: 0.3, index: 0.3, middle: 0.36, ring: 0.44, pinky: 0.5, spread: 0.2, opp: 0.3 },        // over a keyboard (createChibi drums the fingers)
   limp: { thumb: 0.2, index: 0.2, middle: 0.26, ring: 0.32, pinky: 0.38, spread: -0.3, opp: 0.25 },       // asleep
 };
 

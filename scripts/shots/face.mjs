@@ -37,7 +37,7 @@ export default {
     { label: "glance-0.15s", run: (c) => { c.step(0.5); c.setPointer(1, 0.2); c.step(0.15); }, views: ["face", "bust34"] },
     { label: "glance-2s", run: (c) => { c.step(0.5); c.setPointer(1, 0.2); c.step(2); }, views: ["face", "bust34"] },
     { label: "look-down", run: (c) => { c.setPointer(0.2, -1); c.step(2); }, views: ["face", "bust34"] },
-    { label: "thinking", run: (c) => { c.setMood("thinking"); c.step(2); }, views: ["face", "bust34"] },
+    { label: "thinking", run: (c) => { c.setLaptop(false); c.setMood("thinking"); c.step(2); }, views: ["face", "bust34"] },   // (pondering: no laptop)
     { label: "half-blink", run: hold({ blink: 0.5 }), views: ["face", "eyes", "eyes34"] },
     { label: "blink", run: hold({ blink: 1 }), views: ["face", "face34", "eyes", "eyes34", "eyesLow", "eyesHigh"] },
     { label: "grin", run: hold({ happy: 1 }), views: ["face", "face34", "eyes", "eyes34", "eyesLow", "mouth", "mouth34", "mouthSide", "mouthLow", "mouthHigh"] },

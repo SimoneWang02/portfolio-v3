@@ -28,7 +28,8 @@ export default {
       },
       views: ["front", "q34", "face"],
     },
-    { label: "thinking", run: (c) => { c.controls.think(); c.step(1.6); }, views: ["front", "q34", "face"] },
+    // (the hand at the chin: the laptop, which would be out by now, is held away. It has its own shots below.)
+    { label: "thinking", run: (c) => { c.setLaptop(false); c.controls.think(); c.step(1.6); }, views: ["front", "q34", "face"] },
     { label: "wave", run: (c) => { c.wave(); c.step(0.95); }, views: ["front", "q34"] },
     {
       label: "high-five",
@@ -44,5 +45,8 @@ export default {
     { label: "explain", run: (c) => { c.gesture("explainL"); c.step(1.2); }, views: ["front", "q34"] },
     { label: "shrug", run: (c) => { c.gesture("shrug"); c.step(1.2); }, views: ["front", "q34"] },
     { label: "chest", run: (c) => { c.gesture("chest"); c.step(1.2); }, views: ["front", "q34"] },
+    // the laptop, out once a question has been pondered for a moment, and gone again as the answer starts
+    { label: "laptop", run: (c) => { c.controls.think(); c.step(2.5); }, views: ["front", "q34", "face"] },
+    { label: "laptop-away", run: (c) => { c.controls.think(); c.step(2.5); c.controls.startTalking(); c.controls.speakChunk("Good question! Here it is."); c.step(0.25); }, views: ["front"] },
   ],
 };
