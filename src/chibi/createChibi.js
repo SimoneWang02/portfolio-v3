@@ -18,8 +18,10 @@ import { EXPRESSIONS, rigBrows, newLook, stepLook, poseBrows } from "./expressio
 import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
-const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.8 MB)
-const LITE_URL = "/chibi-rigged-lite.glb"; // the same with about a third of the triangles (scripts/lite-model.mjs)
+// The models' addresses, each with the hash of its contents (/chibi-rigged.glb?v=...: vite.config.js fills
+// these in), so that no cache can hand an old model to this code.
+const MODEL_URL = __CHIBI_MODEL_URL__; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.8 MB)
+const LITE_URL = __CHIBI_LITE_URL__; // the same with about a third of the triangles (scripts/lite-model.mjs)
 // Touch screens (phones, tablets) get the lighter model: less to download, and less for a small GPU to skin
 // and morph every frame. index.html preloads by the same test. ?model=lite or ?model=full in the address
 // picks one by hand.

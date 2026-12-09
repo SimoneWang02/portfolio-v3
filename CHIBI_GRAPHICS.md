@@ -302,6 +302,13 @@ Setup on a new machine:
 - **Clearance** (`clearance.js`): the head is every triangle with a corner weighted mostly to the head's bone or one under it, where the skeleton and the morph targets put it this frame. A hand's joint is inside if at least two of three rays from it cross the head's surface an odd number of times. One ray is not enough: from under the chin a ray going up enters through the open neck.
 - **Reduced motion:** the laptop still comes out.
 
+**Deploys and caches (`vite.config.js`)**
+
+- **Each model's address carries the hash of its contents:** `/chibi-rigged.glb?v=cd1235fd23`. `vite.config.js` works the hashes out when the site is built or served, gives them to the code (`__CHIBI_MODEL_URL__`, `__CHIBI_LITE_URL__` in createChibi.js) and rewrites the two preloads in `index.html` to match. They must match to the letter, or the model is downloaded twice.
+- **Why (found on 2026-12-09, at the first deploy of this work):** the models keep their names in `public/`, so a cache can't tell that one changed. The server had the new model, but Cloudflare went on serving October's at `/chibi-rigged.glb` to the new code. A model from before the face rig has no morph targets: no lids, no lips, no grin ("he's not smiling anymore"). Cloudflare keeps such a file for about two hours and tells browsers to keep it for four.
+- **To see it from outside:** `curl -sI https://<site>/chibi-rigged.glb` shows `cf-cache-status: HIT` with an old `last-modified`, while the same address with any query string shows the new file. Asking for the plain address just before a deploy lands can itself put the old file in the cache.
+- **The server deploys by itself** some minutes after a merge into `main` (24 the first time). What starts it is not in this repo; `deploy/deploy.sh` is what runs.
+
 **Blender under WSL**
 
 - EEVEE segfaults headless (EGL_BAD_MATCH) unless forced onto software GL (`GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1`). Previews use Cycles on the CPU (under a second at 300×400).
