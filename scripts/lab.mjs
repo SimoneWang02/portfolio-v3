@@ -42,7 +42,8 @@ async function frozenFont(route) {
 export async function startLab() {
   const server = await createServer({ logLevel: "warn", server: { port: 4310, hmr: false } });
   await server.listen();
-  const url = new URL("chibi-lab.html", server.resolvedUrls.local[0]).href;
+  // CHIBI_LITE=1: the lighter model that touch screens get
+  const url = new URL(`chibi-lab.html${process.env.CHIBI_LITE ? "?model=lite" : ""}`, server.resolvedUrls.local[0]).href;
   const browser = await chromium.launch({
     executablePath: findChromium(),
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",

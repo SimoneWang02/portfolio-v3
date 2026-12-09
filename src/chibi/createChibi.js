@@ -17,6 +17,15 @@ import { restFrames, bindClip } from "./clips.js";
 import { NAME } from "../content.js";
 
 const MODEL_URL = "/chibi-rigged.glb"; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.8 MB)
+const LITE_URL = "/chibi-rigged-lite.glb"; // the same with about a third of the triangles (scripts/lite-model.mjs)
+// Touch screens (phones, tablets) get the lighter model: less to download, and less for a small GPU to skin
+// and morph every frame. index.html preloads by the same test. ?model=lite or ?model=full in the address
+// picks one by hand.
+function modelUrl() {
+  const asked = new URLSearchParams(location.search).get("model");
+  const lite = asked === "lite" || (asked !== "full" && matchMedia("(pointer: coarse)").matches);
+  return lite ? LITE_URL : MODEL_URL;
+}
 
 // face uniforms (driven every frame). There's only ever one chibi, so these live at module level
 // alongside the cached model whose material references them.
@@ -143,7 +152,7 @@ function loadModel() {
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
   modelPromise = new Promise((resolve, reject) => {
-    loader.load(MODEL_URL, (gltf) => {
+    loader.load(modelUrl(), (gltf) => {
       const model = gltf.scene;
       // normalize: height 2, feet on ground, centered
       const box = new THREE.Box3().setFromObject(model);
@@ -477,7 +486,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   }, (err) => {
     if (disposed) return;
     console.error(err);
-    onError?.(`Couldn't load ${MODEL_URL}`);
+    onError?.(`Couldn't load ${modelUrl()}`);
   });
 
   // ---------- animation state ----------

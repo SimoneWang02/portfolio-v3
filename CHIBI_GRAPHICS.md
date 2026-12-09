@@ -13,7 +13,7 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | Looks | Contact shading, a look per material (hair, cloth, skin, eyes), holes filled. Taken out of Phase 3 and done early | **Done (2026-12-07)** |
 | 2 | Eyes that move (gaze), mouth shapes per sound (visemes) | **Done (2026-12-07)** |
 | Face rig | Real eyelids, lips, mouth and teeth: geometry with morph targets, in place of Phase 2's painted lids and mouth | **Done (2026-12-08)** |
-| 3 | The rest of the model fixes, a lite model for phones | In progress: after Phase 5 (see the working order below) |
+| 3 | A lighter model for phones (the other model fixes turned out not to be needed) | **Done (2026-12-08)** |
 | 4 | Hair and hood bounce | **Done (2026-12-08)** |
 | 5 | Brows and facial expressions | **Done (2026-12-08)** |
 | 6 | Blender clips and the laptop | To do; needs the Mixamo clips below |
@@ -49,6 +49,7 @@ Setup on a new machine:
   - `face.mjs`: the eyes held in six directions, a glance (the eyes arriving before the head), looking down, thinking, the lids half shut and shut, the grin, asleep, both rows of teeth, the mouth's shape for ten sounds, and four moments of a spoken sentence. The lids, the grin and the teeth are also shot from the side, from above and from below. 94 shots, about 150 s.
 - Output: `.cache/shots/<list>/<tag>/grid.png`. Against `.cache/shots/<list>/baseline/` (or the run named by `--against`) it also writes `diff.png` (what changed, in red), `compare.png` (before | after for each changed shot) and `report.json`. A pixel counts as changed past 2/255.
 - Repeat runs are byte-identical. Any diff is a real change.
+- `CHIBI_LITE=1 npm run shots -- <list> --tag lite` renders the lighter model (the one touch screens get). Every shot differs from the full model's by a little, so read `compare.png` by eye rather than the count.
 - `CHIBI_RIGID=1 npm run shots -- <list>` holds the hair and hood rigid, to compare against shots taken before they bounced or to tell a change in a pose from a change in the bounce.
 - `.cache` isn't committed. On a new machine, make the baseline from the commit you want to compare against: `npm run shots -- baseline --baseline`.
 
@@ -68,7 +69,8 @@ Setup on a new machine:
   - that the part ids (`_PART`), the triangle count and the baked shading survive compression;
   - the budget (1.9 MB, 125k triangles). Today: 1.80 MB, 123,776 triangles, 81,843 vertices, 72 joints, 9 morph targets.
 - The face rig stage runs its own checks while it builds and fails the build if one doesn't hold: see "Face rig" under "Things worth knowing".
-- It rebuilds the committed GLB byte for byte (none of the stages uses random numbers). `sharp` is pinned to exactly 0.35.5 because a newer one encodes the WebP textures differently.
+- It then makes the lighter model for touch screens from the full one's last stage: `scripts/lite-model.mjs`, the bake again, the same compression into `public/chibi-rigged-lite.glb`, and `verify-model.mjs --lite` (the same checks, against a budget of 1.0 MB and 45k triangles). Today: 0.88 MB, 40,000 triangles, 32,285 vertices. See "The lighter model" under "Things worth knowing".
+- It rebuilds both committed GLBs byte for byte (none of the stages uses random numbers). `sharp` is pinned to exactly 0.35.5 because a newer one encodes the WebP textures differently.
 
 ### Measuring the painted face
 
@@ -226,6 +228,19 @@ Setup on a new machine:
 - `mouthSmile` and `mouthRound` are pushed past what they were built for here (-1 and 1 with a small jaw). -1.4 and 1.5 were tried and crease the corners.
 - `scripts/face-rig.mjs` gates the mouth's shapes on the head's skin weight ("the face only, not the collar"). It now counts the bones hung from the head too, or a brow or a lock of hair would count as not-head.
 
+**The lighter model (`scripts/lite-model.mjs`, `public/chibi-rigged-lite.glb`)**
+
+- Touch screens load it in place of the full model: `modelUrl()` in createChibi.js tests `(pointer: coarse)`, and `index.html` preloads whichever one by the same test (two `<link rel="preload">` with `media`). `?model=lite` or `?model=full` in the address picks one by hand, on the site and in the lab.
+- It is the same model with a third of the triangles (40,000 of 123,776) and 39% of the vertices: 0.88 MB against 1.80 MB to download, and that much less to skin and morph every frame. The morph targets' texture on the GPU shrinks by the same share.
+- **It only takes edges away.** meshoptimizer's simplifier keeps a subset of the vertices and never moves one, so every vertex left has its skin weights, morph targets, part mark and place on the texture as they were. Nothing had to be transferred or rebuilt.
+- **Kept whole** (10,200 of the 32,285 vertices): the rims of the slits the lids shut over, the lids and lips near their edges, the inside of the mouth and the teeth, and the brows. The rule for "near their edges": a morph target stretches or squeezes the surface there by more than the distance between two neighbouring vertices (`FOLD`).
+- **Everywhere else the simplifier weighs how each vertex moves, not only the shape at rest:** what each morph target does to it (seven targets, three numbers each) and the middle of the bones it hangs from. That keeps the edges the jaw and the smile need in the cheeks and chin, the ones the knuckles, elbows and knees bend along, and the ones the hair's locks swing on.
+- The simplifier takes at most 32 numbers per vertex. It gets 30: normal, texture place, the bones' middle, the baked shade, and the seven targets that move skin. The two that only move the teeth are left out (the teeth are kept whole anyway). An eighth target that moves skin would not fit: merge two, or drop the shade.
+- **What did not work:** keeping every vertex a morph target moves. The face is far denser than the rest (an edge every 0.0015 of the height round the eyes, 0.007 on the body), so that alone is 26,500 triangles, and with the eyes and brows 40,000: the whole budget, with nothing left for the body.
+- The roughness and normal textures are halved to 1024. The colour texture is not: the face is painted in it.
+- Seen side by side at five times the size a phone shows, the face in every expression, blink and mouth shape is the same to the eye; the cheek's and chin's outline shows a facet here and there. At the site's size the two can't be told apart.
+- Not checked: a real phone. The model was rendered in the lab with software GL only.
+
 **Hands and shoulders**
 
 - The arm on the screen's left is the model's Right bones (`rig.left`), and the other way round.
@@ -260,6 +275,17 @@ Setup on a new machine:
 
 
 ## Finished phases
+
+### Phase 3: a lighter model for phones (two build stages and the loader)
+
+- **Nothing looks different on a computer.** Phones and tablets now load a model a third the size in triangles and half the size to download (0.88 MB against 1.80 MB).
+- To see it on a computer: `npm run dev`, then `/chibi-lab.html?live&model=lite`, or the site itself with `/?model=lite`. Side by side with the full one it is hard to tell apart.
+- **The plan's other two fixes were not needed, so they were not built:**
+  - *smooth-weights* (smoother skin weights at the shoulders and elbows): the `hands` and `baseline` shots show no crease or collapse there since Phase 1 moved the shoulders with the collarbones.
+  - *hair-paint* (shading baked into the texture under the hair): the contact shading from "Looks" already darkens the forehead under the fringe, per vertex and without touching the texture.
+- The plan said about 30k triangles. 40k is where the body stops showing facets: the face's folds, the inside of the mouth, the teeth and the brows are 10,200 vertices that can't go.
+- Stage order now: source → cuff-weights → extra-bones → fill-holes → face-rig → bake-ao → compress → verify, then for the lighter model: lite-model → bake-ao → compress → verify.
+
 
 ### Phase 5: brows and expressions (a build stage and code)
 
@@ -342,15 +368,6 @@ Setup on a new machine:
 - **Gestures retuned:** the forearm now rolls (`twist`) so the palms turn up in the shrug and the explaining hand, and face each other when presenting. The hand on the chest now lies across it with the palm to it; it used to be held up in front, edge-on.
 
 ## Remaining phases
-
-### Phase 3: model fixes (Node stages)
-
-- Stage order: source → hair-paint → smooth-weights → cuff-weights → extra-bones → fill-holes → face-rig → bake-ao → decimate → optimize → verify. (cuff-weights, extra-bones, fill-holes, face-rig and bake-ao exist; bake-ao must come after anything that changes the mesh.)
-- **hair-paint:** bake the under-hair shading into the texture.
-- **smooth-weights:** smooth the skin weights around the shoulders and elbows.
-- **decimate:** meshoptimizer `simplifyWithAttributes` writes `chibi-rigged-lite.glb` (about 30k triangles) for touch screens. The eye and mouth cores stay locked.
-- The lite model needs its own contact-shading bake (the values are per vertex).
-- Done already: the holes and the per-material looks (see "Looks" under "Finished phases"). No region texture was needed.
 
 ### Phase 6: clips and the laptop (Blender)
 

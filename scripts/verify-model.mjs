@@ -8,7 +8,8 @@
 //    that stage adds are marked, and the file and triangle budgets
 //  - the baked contact shading (scripts/bake-ao.mjs) is there, per vertex, and survives compression
 //  - the mesh is watertight (scripts/fill-holes.mjs): face.js no longer covers for holes near the eyes
-// usage: node scripts/verify-model.mjs <source.glb> <built.glb (before compression)> <final.glb>
+// With --lite it checks the lighter model (scripts/lite-model.mjs) against that model's own budget.
+// usage: node scripts/verify-model.mjs <source.glb> <built.glb (before compression)> <final.glb> [--lite]
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
@@ -16,9 +17,10 @@ import { statSync } from "node:fs";
 import { TARGETS as MORPHS, PART_STEP, BROWS } from "../src/chibi/face-parts.js";
 import { JIGGLE } from "../src/chibi/jiggle-parts.js";
 
-const BUDGET = { bytes: 1.9e6, triangles: 125000 };
-
-const [, , srcPath, builtPath, finalPath] = process.argv;
+const [, , srcPath, builtPath, finalPath, variant] = process.argv;
+const LITE = variant === "--lite";
+const BUDGET = LITE ? { bytes: 1.0e6, triangles: 45000 } : { bytes: 1.9e6, triangles: 125000 };
+const HUNG = LITE ? 15 : 50;   // the least each added bone must carry, in vertices' worth of weight
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder });
 const [src, built, fin] = await Promise.all([srcPath, builtPath, finalPath].map((p) => io.read(p)));
@@ -160,7 +162,7 @@ check(JSON.stringify(morphNames(fin)) === JSON.stringify(MORPHS), "compression l
     check(node.getParentNode()?.getName() === `mixamorig:${parent}`, `${name} should hang from ${parent}`);
     const tip = node.getExtras()?.tip;
     check(Array.isArray(tip) && tip.length === 3 && Math.hypot(...tip) > 0.01, `${name} has lost its tip (the bone's extras)`);
-    check((hung.get(at) ?? 0) > 50, `hardly anything hangs from ${name} (${(hung.get(at) ?? 0).toFixed(1)} vertices' worth)`);
+    check((hung.get(at) ?? 0) > HUNG, `hardly anything hangs from ${name} (${(hung.get(at) ?? 0).toFixed(1)} vertices' worth)`);
   }
 }
 const used = fin.getRoot().listExtensionsUsed().map((e) => e.extensionName);
