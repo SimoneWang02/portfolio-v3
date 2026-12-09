@@ -21,7 +21,8 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<!-- the chibi model: fetch it alongside the JS instead of after three.js has loaded (crossorigin matches three's fetch) -->
+<!-- the chibi model: fetch it alongside the JS instead of after three.js has loaded (crossorigin matches three's fetch).
+     The build adds ?v=<hash of the file> to each address, as the code asks for it (vite.config.js) -->
 <link rel="preload" href="/chibi-rigged.glb" as="fetch" crossorigin media="not all and (pointer: coarse)" />
 <link rel="preload" href="/chibi-rigged-lite.glb" as="fetch" crossorigin media="(pointer: coarse)" />
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet" />
