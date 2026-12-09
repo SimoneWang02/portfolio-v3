@@ -181,9 +181,9 @@ export const PROJECTS = [
     video: "/projects/mini-simone.mp4",
     summary: "This site: a rigged 3D chibi that lip-syncs to an AI chat, which sends me the questions it can't answer and learns from my replies.",
     points: [
-      "Directed the build with AI tools: 2D art in Gemini, a rigged 3D model in Tripo, and all the code written with Claude Code; the model is optimized to 1.2 MB with glTF-Transform (meshopt geometry, WebP textures).",
-      "Animated procedurally in code rather than with baked clips: breathing, hops with squash & stretch, a hello wave, and a high-five that searches arm poses so the palm lands on the visitor's click.",
-      "A custom face shader injected into the model's material blinks the eyelids and moves the mouth, with the normal map dropped across the face to remove lighting halos around painted features.",
+      "Directed the build with AI tools: 2D art in Gemini, a rigged 3D model in Tripo, and all the code written with Claude Code; the model is optimized to 1.8 MB, and 0.9 MB for phones, with glTF-Transform (meshopt geometry, WebP textures).",
+      "Animated procedurally in code rather than with baked clips: breathing, hops with squash & stretch, hair and a hood that bounce on springs, a hello wave, a laptop it types on while it thinks, and a high-five that searches arm poses so the palm lands on the visitor's click.",
+      "A build script cuts real eyelids, lips and teeth into the generated mesh as morph targets, so it blinks and shapes its mouth for each sound it says, and gives the eyebrows bones of their own for expressions. A shader injected into the model's material draws the eyes, which follow the visitor's pointer, and drops the normal map across the face to remove lighting halos around painted features.",
       "The chat runs on a Laravel backend that streams DeepSeek replies and keeps the API key off the client; the chibi's moods (thinking, talking, nodding on punctuation) follow the stream as it arrives.",
       "When a visitor asks something about me that the persona doesn't cover, the model calls a forward_question tool and the question lands in a Filament admin dashboard; my answer is saved and added to the chibi's prompt, so the next visitor gets it.",
       "Every conversation is logged for review, with per-visitor and site-wide rate limits that keep spam and API costs in check.",
