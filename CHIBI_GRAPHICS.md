@@ -17,7 +17,7 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | 4 | Hair and hood bounce | **Done (2026-12-08)** |
 | 5 | Brows and facial expressions | **Done (2026-12-08)** |
 | 6 | The laptop | **Done (2026-12-08)**. The laptop is in, made in code. A stretch and yawn, a cheer, a dance and a pipeline for Mixamo clips were built too, and taken out again the same day (see below) |
-| 7 | Update the site copy that describes the chibi | To do |
+| 7 | Update the site copy that describes the chibi | **Done (2026-12-08)**: `src/content.js` only |
 
 **Working order for the rest (asked for on 2026-12-08: "do everything"):** Phase 3's mesh fixes where a defect shows, then Phase 4, then Phase 5, then Phase 3's lite model (last of the model work, so it is built once with the hair bones and brow targets in it), then Phase 6 as far as it goes without the Mixamo clips (the scripted emotes and the laptop), then Phase 7. Each of these phases is one commit on the branch (made on 2026-12-08, when the user asked for them).
 
@@ -318,6 +318,12 @@ Setup on a new machine:
 
 ## Finished phases
 
+### Phase 7: copy (`src/content.js`)
+
+- Three sentences of the project's text on the site: the model's size (1.8 MB, and 0.9 MB for phones), what is animated in code (the hair and hood, the laptop), and the face (real eyelids, lips and teeth as morph targets, brows on bones; the shader draws the eyes). The old text said the shader blinks the eyelids and moves the mouth, which stopped being true with the face rig.
+- **Blender and Mixamo are not mentioned, against the plan:** nothing made with either is on the site.
+- `persona.md` and `backend/evals/chibi.php` are unchanged: what they say (Gemini, Tripo, Claude Code; not modelled by hand) still holds, so the eval was not rerun.
+
 ### Phase 6: the laptop (code)
 
 - **Standing still the chibi looks the same.** One thing is new:
@@ -424,9 +430,7 @@ Setup on a new machine:
 
 ## Remaining
 
-Phase 7 (copy) is left: `src/content.js` still gives the model's old size (1.7 MB) and says the face shader blinks the eyelids and moves the mouth. Plain hyphens only; keep "not modelled or animated by hand".
-
-Besides that, what is left needs a person:
+Every phase is done. What is left needs a person:
 
 - A look on a real screen and a real phone (everything here was rendered with software GL): smoothness as described below, the lighter model on a phone, the laptop at page size.
 
