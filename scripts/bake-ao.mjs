@@ -21,7 +21,9 @@ const P = prim.getAttribute("POSITION").getArray(), N = prim.getAttribute("NORMA
 // the parts scripts/face-rig.mjs adds inside the mouth are left out: they have no shape at rest, are shaded by
 // face.js on its own terms, and mustn't shade the skin
 const PART = prim.getAttribute("_PART")?.getArray(), added = (i) => !!PART && PART[i * 3] > 1.5 * PART_STEP;
-const I = prim.getIndices().getArray().filter((_, k, all) => { const t = k - k % 3; return !added(all[t]) && !added(all[t + 1]) && !added(all[t + 2]); });
+// and the drawstrings (pieces of their own, which swing off the chest) mustn't leave their shadow on it
+const loose = swinging(["stringL", "stringR"]);
+const I = prim.getIndices().getArray().filter((_, k, all) => { const t = k - k % 3; return [all[t], all[t + 1], all[t + 2]].every((i) => !added(i) && !loose[i]); });
 const n = P.length / 3, nt = I.length / 3;
 let minY = Infinity, maxY = -Infinity;
 for (let i = 0; i < n; i++) { minY = Math.min(minY, P[i * 3 + 1]); maxY = Math.max(maxY, P[i * 3 + 1]); }
@@ -56,6 +58,11 @@ function build(start, end) {
   return node;
 }
 build(0, nt);
+// the fingers move apart (scripts/blender/sculpt.py separates them), so one finger mustn't shade another: each
+// point and triangle is tagged with the finger that mostly moves it (0: none)
+const fingerOf = fingers();
+const TF = new Int32Array(nt);
+for (let i = 0; i < nt; i++) TF[i] = fingerOf[I[order[i] * 3]];
 // triangles in tree order: a corner and two edges each
 const T = new Float64Array(nt * 9);
 for (let i = 0; i < nt; i++) {
@@ -64,7 +71,7 @@ for (let i = 0; i < nt; i++) {
 }
 const stack = new Int32Array(128);
 // distance to the nearest surface along a ray, or `far` if there is none that close
-function cast(ox, oy, oz, dx, dy, dz, far) {
+function cast(ox, oy, oz, dx, dy, dz, far, finger) {
   const ix = 1 / (Math.abs(dx) < 1e-12 ? 1e-12 : dx), iy = 1 / (Math.abs(dy) < 1e-12 ? 1e-12 : dy), iz = 1 / (Math.abs(dz) < 1e-12 ? 1e-12 : dz);
   let sp = 0, best = far;
   stack[sp++] = 0;
@@ -76,6 +83,7 @@ function cast(ox, oy, oz, dx, dy, dz, far) {
     if (exit < 0 || near > exit || near > best) continue;
     if (!count[node]) { stack[sp++] = right[node]; stack[sp++] = node + 1; continue; }
     for (let i = first[node], end = i + count[node]; i < end; i++) {
+      if (finger && TF[i] && TF[i] !== finger) continue;
       const o = i * 9, e1x = T[o + 3], e1y = T[o + 4], e1z = T[o + 5], e2x = T[o + 6], e2y = T[o + 7], e2z = T[o + 8];
       const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
       const det = e1x * px + e1y * py + e1z * pz;
@@ -102,7 +110,8 @@ for (let i = 0; i < n; i++) {
   if (id === undefined) ids.set(key, id = nw++);
   weld[i] = id;
 }
-const wp = new Float64Array(nw * 3), wn = new Float64Array(nw * 3);
+const wp = new Float64Array(nw * 3), wn = new Float64Array(nw * 3), wf = new Int32Array(nw);
+for (let i = 0; i < n; i++) wf[weld[i]] ||= fingerOf[i];
 for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { wp[weld[i] * 3 + k] = P[i * 3 + k]; if (!added(i)) wn[weld[i] * 3 + k] += N[i * 3 + k]; }
 
 // directions over a hemisphere, more of them near its pole (cosine-weighted), on a spiral
@@ -125,7 +134,7 @@ for (let v = 0; v < nw; v++) {
   for (let k = 0; k < RAYS; k++) {
     const lx = dirs[k * 3] * ct - dirs[k * 3 + 1] * st, ly = dirs[k * 3] * st + dirs[k * 3 + 1] * ct, lz = dirs[k * 3 + 2];
     const dx = t1x * lx + t2x * ly + nx * lz, dy = t1y * lx + t2y * ly + ny * lz, dz = t1z * lx + t2z * ly + nz * lz;
-    const t = cast(ox, oy, oz, dx, dy, dz, D);
+    const t = cast(ox, oy, oz, dx, dy, dz, D, wf[v]);
     blocked += 1 - t / D;   // nearer things shade more
   }
   ao[v] = 1 - blocked / RAYS;
@@ -147,6 +156,20 @@ for (let pass = 0; pass < SMOOTH; pass++) {
   ao = next;
 }
 
+// the front of the neck, between the chin and the hood's V: the big head over it shades it so deeply that the
+// skin, which keeps its warmth in the shade (src/chibi/looks.js), went orange. It keeps NECK.KEEP of its shading.
+// Each range is [a, b, c, d] in glTF x, height and forward (as in scripts/blender/sculpt.py): none of it at a,
+// all from b to c, none again at d.
+const NECK = { X: [-0.05, -0.04, 0.04, 0.05], UP: [0.49, 0.5, 0.53, 0.545], FWD: [-0.03, 0.0, 0.045, 0.06], KEEP: 0.6 };
+const band = (v, [a, b, c, d]) => {
+  const t = v < b ? (v - a) / (b - a) : (d - v) / (d - c), s = Math.min(1, Math.max(0, t));
+  return s * s * (3 - 2 * s);
+};
+for (let v = 0; v < nw; v++) {
+  const k = band(wp[v * 3], NECK.X) * band(wp[v * 3 + 1], NECK.UP) * band(wp[v * 3 + 2], NECK.FWD);
+  ao[v] = 1 - (1 - ao[v]) * (1 - (1 - NECK.KEEP) * k);
+}
+
 const bytes = new Uint8Array(n);
 let dark = 0, sum = 0;
 for (let i = 0; i < n; i++) { bytes[i] = added(i) ? 255 : Math.round(Math.min(1, Math.max(0, ao[weld[i]])) * 255); sum += bytes[i]; if (bytes[i] < 128) dark++; }
@@ -156,3 +179,43 @@ console.log(`baked occlusion: ${nw} points, ${RAYS} rays each, reach ${D.toFixed
 mkdirSync(dirname(out), { recursive: true });
 await new NodeIO().write(out, doc);
 console.log(`wrote ${out}`);
+
+// the points of every piece of the mesh (points in the same place are one) that any of these bones moves
+function swinging(names) {
+  const joints = doc.getRoot().listSkins()[0]?.listJoints() ?? [];
+  const want = new Set(names.map((name) => joints.findIndex((j) => j.getName() === name)).filter((j) => j >= 0));
+  const n = P.length / 3, out = new Uint8Array(n);
+  if (!want.size) return out;
+  const J = prim.getAttribute("JOINTS_0").getArray(), W = prim.getAttribute("WEIGHTS_0").getArray();
+  const root = new Int32Array(n).map((_, i) => i), find = (i) => (root[i] === i ? i : (root[i] = find(root[i])));
+  const join = (a, b) => { root[find(a)] = find(b); };
+  const at = new Map();
+  for (let i = 0; i < n; i++) {
+    const key = [0, 1, 2].map((k) => Math.round(P[i * 3 + k] * 1e5)).join();
+    if (at.has(key)) join(i, at.get(key)); else at.set(key, i);
+  }
+  const all = prim.getIndices().getArray();
+  for (let t = 0; t < all.length; t += 3) { join(all[t], all[t + 1]); join(all[t], all[t + 2]); }
+  const moved = new Set();
+  for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) if (W[i * 4 + k] > 0 && want.has(J[i * 4 + k])) moved.add(find(i));
+  for (let i = 0; i < n; i++) out[i] = moved.has(find(i)) ? 1 : 0;
+  return out;
+}
+
+// for each point, which finger (1..8: index to pinky, left then right) moves it most, or 0
+function fingers() {
+  const joints = doc.getRoot().listSkins()[0]?.listJoints() ?? [];
+  const which = joints.map((j) => {
+    const m = /(Left|Right)Hand(Index|Middle|Ring|Pinky)\d$/.exec(j.getName());
+    return m ? (m[1] === "Left" ? 0 : 4) + ["Index", "Middle", "Ring", "Pinky"].indexOf(m[2]) + 1 : 0;
+  });
+  const n = P.length / 3, out = new Int32Array(n);
+  const J = prim.getAttribute("JOINTS_0")?.getArray(), W = prim.getAttribute("WEIGHTS_0")?.getArray();
+  if (!J) return out;
+  for (let i = 0; i < n; i++) {
+    let best = 0;
+    for (let k = 1; k < 4; k++) if (W[i * 4 + k] > W[i * 4 + best]) best = k;
+    out[i] = which[J[i * 4 + best]] ?? 0;
+  }
+  return out;
+}

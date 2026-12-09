@@ -724,7 +724,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
   }
 
-  // high-five impact: a ring, sparks and a little "nice!" popping out of the palm (CSS-animated, see .hi5)
+  // high-five impact: a flash, a ring and sparks out of the palm (CSS-animated, see .hi5)
   function burst(at) {
     const el = document.createElement("div");
     el.className = "hi5";
@@ -734,7 +734,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       const a = (i / 10) * 360 + (rand() - 0.5) * 20;
       html += `<i class="hi5-spark${i % 2 ? " alt" : ""}" style="--a:${a}deg;--d:${50 + rand() * 30}px"></i>`;
     }
-    el.innerHTML = html + '<span class="hi5-text">nice!</span>';
+    el.innerHTML = html;
     container.appendChild(el);
     later(() => el.remove(), 1000);
   }

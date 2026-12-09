@@ -16,6 +16,9 @@
 // turn about the middle of the head, so the hair slides over the skull and can't sink into it.
 // Hood: the hoodie's cloth behind the neck, freer toward the rim and away from the neck's skin. It turns about
 // the base of the neck.
+// Drawstrings: scripts/blender/sculpt.py lifts each off the chest as a piece of its own; the two pieces on the
+// front of the chest are found by that. Each hangs from its top, which stays with the chest, and swings
+// more the further down it is. It turns about its top.
 // Brows: the dark paint of each brow moves whole, and the skin round it follows less the further it is from
 // the brow over the surface, reaching nothing well short of the eye below (the lids have their own shapes) and
 // at the hair above. They too turn about the middle of the head, so a brow slides over the forehead.
@@ -44,6 +47,7 @@ const NECK_BASE = [0.5, 0.515, 0.42];  // the hood bone's pivot
 const HOOD_Y = [0.515, 0.6];           // the hood is free from the first height up to the second (its rim)
 const HOOD_BACK = [0.455, 0.31];       // and from the first depth back to the second (z fractions: behind the neck)
 const HOOD_DARK = 0.12;
+const STRING_FREE = [0.0, 0.35];       // share of a drawstring's length down from its top: fixed at the first, free by the second
 // each brow's box on the front of the face (L / R: screen left / right), as looks.js boxes them, less the lash
 // line under it
 const BROW_BOX = { browL: [0.296, 0.456], browR: [0.535, 0.702], y: [0.754, 0.804], z: [0.69, 0.93] };
@@ -191,10 +195,31 @@ for (const name of BROWS) {
   console.log(`${name}: ${count} points of brow`);
 }
 
+// ---- drawstrings: the pieces apart from the body, on the front of the chest ----
+const piece = new Int32Array(np).fill(-1), pieces = [];
+for (let p0 = 0; p0 < np; p0++) {
+  if (piece[p0] >= 0) continue;
+  const members = [p0]; piece[p0] = pieces.length;
+  for (let q = 0; q < members.length; q++) for (const b of near[members[q]]) if (piece[b] < 0) { piece[b] = pieces.length; members.push(b); }
+  pieces.push(members);
+}
+const strings = {};
+for (const members of pieces) {
+  const ys = members.map((p) => frac(first[p], 1)), zs = members.map((p) => frac(first[p], 2));
+  const midY = ys.reduce((a, b) => a + b) / ys.length, midZ = zs.reduce((a, b) => a + b) / zs.length;
+  if (members.length < 40 || midY < 0.35 || midY > 0.55 || midZ < 0.6) continue;   // (the body, and specks)
+  const x = members.reduce((s, p) => s + P[first[p] * 3], 0) / members.length;
+  const top = Math.max(...members.map((p) => P[first[p] * 3 + 1])), bottom = Math.min(...members.map((p) => P[first[p] * 3 + 1]));
+  const rim = members.filter((p) => P[first[p] * 3 + 1] > top - 0.004);
+  const pivot = [0, 1, 2].map((k) => rim.reduce((s, p) => s + P[first[p] * 3 + k], 0) / rim.length);
+  strings[x < 0 ? "stringL" : "stringR"] = { members, top, bottom, pivot };
+}
+for (const name of ["stringL", "stringR"]) if (!strings[name]) throw new Error(`no ${name}: scripts/blender/sculpt.py lifts the drawstrings off the chest`);
+
 // ---- how free each point is, and which bones it hangs from ----
 const middle = at(HEAD_MIDDLE), neck = at(NECK_BASE);
 const parts = [...JIGGLE, ...BROWS.map((name) => ({ name, parent: "Head" }))]
-  .map((def) => ({ ...def, pivot: def.name === "hood" ? neck : middle, w: new Float32Array(np), sum: 0, tip: [0, 0, 0] }));
+  .map((def) => ({ ...def, pivot: strings[def.name]?.pivot ?? (def.name === "hood" ? neck : middle), w: new Float32Array(np), sum: 0, tip: [0, 0, 0] }));
 const part = Object.fromEntries(parts.map((p) => [p.name, p]));
 for (let p = 0; p < np; p++) {
   const i = first[p];
@@ -206,6 +231,8 @@ for (let p = 0; p < np; p++) {
   part.hood.w[p] = hood[p] * ramp(hoodRoot[p], ROOTED) * ramp(frac(i, 1), HOOD_Y) * ramp(-frac(i, 2), [-HOOD_BACK[0], -HOOD_BACK[1]]);
   for (const name of BROWS) part[name].w[p] = browW[name][p];
 }
+for (const [name, { members, top, bottom }] of Object.entries(strings))
+  for (const p of members) part[name].w[p] = ramp((top - P[first[p] * 3 + 1]) / (top - bottom), STRING_FREE);
 for (const b of parts) for (let p = 0; p < np; p++) if (b.w[p] > 0) {
   const i = first[p];
   b.sum += b.w[p];
