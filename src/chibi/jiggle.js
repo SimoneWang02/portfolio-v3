@@ -1,11 +1,11 @@
-// The bounce of the hair and the hood (the parts in jiggle-parts.js; scripts/extra-bones.mjs adds their bones).
+// The bounce of the hair, the hood and the drawstrings (the parts in jiggle-parts.js; scripts/extra-bones.mjs adds their bones).
 // Each part's weight is a point on a spring: it is pulled toward where the part would sit if it were rigid,
 // so when the head hops, spins or turns it lags, overshoots and settles. The bone is then turned so that the
 // part points at it. The point lives in world space, which is what makes every kind of movement swing it.
 import * as THREE from "three";
 import { JIGGLE } from "./jiggle-parts.js";
 
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), FORWARD = new THREE.Vector3(0, 0, 1);
 const MAX_LAG = 2.5;
 // x, eased toward -lo and hi (1 for 1 near nothing)
 const ease = (x, lo, hi) => (x > 0 ? hi * Math.tanh(x / hi) : lo * Math.tanh(x / lo));
@@ -19,8 +19,12 @@ export function rigJiggle(model) {
     const tip = new THREE.Vector3().fromArray(bone.userData.tip);   // where the part's weight sits from the bone, in the parent's frame
     const dir = tip.clone().normalize();
     // the two ways it swings: sideways round the head, and up over it
-    const up = UP.clone().applyQuaternion(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
-    const side = new THREE.Vector3().crossVectors(up, dir).normalize();
+    const toParent = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert();
+    // (a part that hangs straight down, a drawstring, has no "round" about the vertical: it swings out from
+    // the chest, so its sideways axis comes from the forward one instead)
+    const up = UP.clone().applyQuaternion(toParent);
+    const ref = Math.abs(up.dot(dir)) > 0.9 ? FORWARD.clone().applyQuaternion(toParent) : up;
+    const side = new THREE.Vector3().crossVectors(ref, dir).normalize();
     const rise = new THREE.Vector3().crossVectors(dir, side).normalize();
     return { def, bone, tip, dir, side, rise, p: new THREE.Vector3(), v: new THREE.Vector3(), last: new THREE.Vector3(), live: false, swing: [0, 0] };
   }).filter(Boolean);

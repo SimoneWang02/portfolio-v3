@@ -10,6 +10,7 @@ import { join } from "node:path";
 const SOURCE = "models-src/chibi-rigged-source.glb";
 const OUT = "public/chibi-rigged.glb";
 const STAGES = [
+  "scripts/sculpt.mjs",        // sleeve cuffs, loose drawstrings, the hood's V (Blender: scripts/blender/sculpt.py)
   "scripts/cuff-weights.mjs",  // pin the hoodie cuffs to the forearms
   "scripts/extra-bones.mjs",   // bones for the hair and hood to bounce on and for the eyebrows, and the weights that hang the mesh from them
   "scripts/fill-holes.mjs",    // close the slivers at the lash lines, drop loose specks
