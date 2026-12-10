@@ -377,7 +377,7 @@ Setup on a new machine:
 - Run in real time in the lab (`?live`) with reduced motion off and on: peek, walk, settle, hop, wave; and no entrance, no hop, wave. No page errors.
 - The entrance was measured on 390 x 760, 960 x 600, 1440 x 900 and 2560 x 900 stages: no foot slides, the knuckles hold, no foot under the floor.
 - Not checked: a real GPU. Software rendering shows the poses, not the feel or the timing.
-- `main` has moved since this branch was cut (the name tag change, merge 67c3076, touches the `tagS` spring and the blob lines in `createChibi.js`). Merging keeps both sides: this branch's `blob.position.z` line and main's `outS`.
+- Merged with `main`'s name tag change (merge 67c3076): the tag stays hidden until the chibi has stopped in the middle (main's rule, now reading this layer's phases), and the floor shadow comes up once it is out from behind the edge. The baseline shots differ from `pre-entrance` only in the tag.
 
 ### Phase 7: copy (`src/content.js`)
 
