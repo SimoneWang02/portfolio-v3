@@ -18,6 +18,9 @@ How the work is split: mesh edits are Node build steps (`scripts/*.mjs`, GLB in,
 | 5 | Brows and facial expressions | **Done (2026-12-08)** |
 | 6 | The laptop | **Done (2026-12-08)**. The laptop is in, made in code. A stretch and yawn, a cheer, a dance and a pipeline for Mixamo clips were built too, and taken out again the same day (see below) |
 | 7 | Update the site copy that describes the chibi | **Done (2026-12-08)**: `src/content.js` only |
+| Polish 1 | The entrance: a hand on the stage's edge, planted feet, a walk that curves round to face the visitor | **Built (2026-12-10)**, not yet seen on a real screen |
+| Polish 2 | Sharpness and shading: softer self-shadows, dithering, the pixel budget, the normal map | Not started. Begins with before/after close-ups to choose from |
+| Polish 3 | The rest of the motion: `motion-check` over the greeting, wave, high five, spin and laptop; eased blinks; the clock after a stall; changing page mid-entrance | Not started |
 
 **Working order for the rest (asked for on 2026-12-08: "do everything"):** Phase 3's mesh fixes where a defect shows, then Phase 4, then Phase 5, then Phase 3's lite model (last of the model work, so it is built once with the hair bones and brow targets in it), then Phase 6 as far as it goes without the Mixamo clips (the scripted emotes and the laptop), then Phase 7. Each of these phases is one commit on the branch (made on 2026-12-08, when the user asked for them).
 
@@ -61,12 +64,13 @@ Setup on a new machine:
 ### Screenshot tests: `npm run shots -- <list> [--baseline] [--tag name] [--against tag] [--only a,b]`
 
 - Plays scripted poses on `chibi-lab.html` in headless Chromium with software GL (SwiftShader), so the pixels don't depend on the GPU.
-- Five lists in `scripts/shots/`:
+- Six lists in `scripts/shots/`:
   - `baseline.mjs`: 15 states (idle, blink, happy, mouth open, talking, thinking, wave, high five, hop crouch and apex, spin, sleep, explain, shrug, chest), each from 2-3 views. 34 shots, about 55 s.
   - `hands.mjs`: the hands and shoulders up close in the states that use them. 27 shots, about 40 s.
   - `fingers.mjs`: every hand shape on both hands (back, palm, edge-on), a curl sweep, and fingers curled far from their neighbours. 110 shots, about 80 s.
   - `looks.mjs`: the surfaces up close and from all round (full body, head and shoulders, torso, face, feet), standing still and in a few poses. 22 shots, about 30 s.
   - `face.mjs`: the eyes held in six directions, a glance (the eyes arriving before the head), looking down, thinking, the lids half shut and shut, the grin, asleep, both rows of teeth, the mouth's shape for ten sounds, and four moments of a spoken sentence. The lids, the grin and the teeth are also shot from the side, from above and from below. 94 shots, about 150 s.
+  - `entrance.mjs`: the entrance as a filmstrip, through the site's own camera on a 960 x 600 stage: 16 moments from the fingers on the edge to standing in place. About 30 s. Everything in it moves, so a diff against an older run is red all over: read the grid.
 - Output: `.cache/shots/<list>/<tag>/grid.png`. Against `.cache/shots/<list>/baseline/` (or the run named by `--against`) it also writes `diff.png` (what changed, in red), `compare.png` (before | after for each changed shot) and `report.json`. A pixel counts as changed past 2/255.
 - Repeat runs are byte-identical. Any diff is a real change.
 - `CHIBI_LITE=1 npm run shots -- <list> --tag lite` renders the lighter model (the one touch screens get). Every shot differs from the full model's by a little, so read `compare.png` by eye rather than the count.
@@ -97,6 +101,17 @@ Setup on a new machine:
 - `node scripts/face-render.mjs <model.glb> <out.png> [x0 y0 x1 y1]` draws the painted texture flat, from the front, in the face shader's coordinates (fractions of the bounding box). Default: both eyes.
 - `node scripts/measure-eyes.mjs` measures the painted irises from that: center and radius of each iris and pupil, the catchlight, and the colours. The numbers in `src/chibi/face-landmarks.json` under `iris` come from it (rounded, and averaged over the two eyes where they should match).
 
+### Motion check: `npm run motion-check [-- --trace]`
+
+- Plays the entrance in the lab at 120 steps a second, without drawing, and reads every bone's position at each step. It prints:
+  - when each phase starts;
+  - how far each planted foot slides along the floor during its stance (the ball of the foot). It fails past 0.01 (the chibi is 2 tall);
+  - how far the knuckles of the hand on the stage's edge are from where they're held. It fails past 0.015;
+  - how sharply the body bounces as it walks: the most the hips' rise or fall changes in one step. It fails past 0.5;
+  - the sharpest jolts (the most any bone's velocity changes in one step) and the fastest moves, with the time and the bone. Not a pass or fail: a pose that snaps stands out as a number far above the rest.
+- Before this layer: 3.05 of slide in all (worst step 0.51) and a jolt of 40.7 as it stepped out. Now, at a run: 0.01 in all (worst 0.002), the knuckles within 0.010, the body's bounce at 0.24 (the run's own hop; walking, it was about 3 before it was eased: see the layer's notes), and the sharpest jolt is 5.5, on a toe as the foot lifts.
+- `--trace` prints every step.
+
 ### Clip check: `npm run clip-proof`
 
 - `scripts/blender/clip_proof.py` keys a 3-pose test animation on every bone in Blender and records where each bone ends up. The lab plays the exported clip on the real site model through `src/chibi/clips.js`.
@@ -106,6 +121,7 @@ Setup on a new machine:
 ### Hand clearance: `npm run clearance-check [-- --trace]`
 
 - Plays the laptop coming out and going away, and measures each frame how near any joint of either hand comes to the head (`src/chibi/clearance.js`). It fails if one comes within 0.02 (the chibi is 2 tall), or goes inside.
+- The peek is measured the same way and must pass too: the hand on the stage's edge sits under the head (nearest 0.14).
 - The wave and the chin tap are measured too, as notes: they touch the head on purpose.
 - `--trace` prints the nearest distance for every tenth of a second.
 
@@ -128,7 +144,7 @@ Setup on a new machine:
   - `setGaze([x, y])`: hold the eyes somewhere, each from -1 to 1 (+ is right on screen, and up); `null` lets go
   - `setJiggle({ amount, hold })`: the bounce of the hair and hood. `amount` 0 makes them rigid; `hold: { hairFront: [side, up] }` pins a part at a swing (rad); `null` lets go. `jiggle` lists the parts.
   - `setFace({ blink, happy, mouth, lips, teeth, lower, expression })`: hold any of the face's values (`null` lets go). `expression` is a name from `expressions`, or a recipe of your own to try: `{ lift: [0.1, 0.1], tilt: [0, 0], iris: 0.8, o: 1 }`. `express(name, seconds)` shows one for a moment, as an answer does; `viseme(letter, next)` gives the `{ open, lips, teeth, lower }` for a letter
-  - `state()`: time, mood, entrance phase, where it's looking (`pointer`, `head`, `body`, `gaze`), `face`: the weight of each morph target right now, `expression` and `brows`, and `jiggle`: each bouncing part's swing
+  - `state()`: time, mood, entrance phase, `gait` (the walk cycle's phase, the stride, which feet are planted), `grip` (where the knuckles are held while the hand is on the stage's edge), where it's looking (`pointer`, `head`, `body`, `gaze`), `face`: the weight of each morph target right now, `expression` and `brows`, and `jiggle`: each bouncing part's swing
   - `setPointer`, `probe`, `capture`, `testClip(url, times)`
   - `setLaptop(true / false / null)`: the laptop out, away, or left to the chibi.
   - `clearance()`: how near each hand is to the head right now. `step(seconds, fps, false)` moves time on without drawing, for a script that only measures.
@@ -325,6 +341,44 @@ Setup on a new machine:
 
 ## Finished phases
 
+### Polish, layer 1: the entrance (code only)
+
+- **Standing still the chibi looks the same** (all 38 baseline shots are identical). The model is untouched.
+- **A hand on the edge.** The fingers of the screen-right hand come over the stage's left edge 0.3 s in, before the head. Only the fingers show: the knuckles sit on the edge, the palm and thumb stay out of sight behind it, like a hand on the edge of a door. They stay there while the body leans out (in front of the chest by then), tighten on the "who's there?" beat, and let go as it steps out.
+  - It is a reach, not a pose: `reachTo` bends the elbow to the spot's distance, then turns the arm at the shoulder to carry the wrist onto it, after the body is placed for the frame. `GRIP_AT` says where the knuckles go from the edge; `edgeX` finds the edge by looking back through the camera, so it follows a resize.
+  - The wrist only bends so far (`WRIST_MAX`), so the hand doesn't always lie the way it's asked. Each frame the code reads where the knuckles really are from the wrist and sends the wrist where that puts them on the edge.
+  - The spot is as far in front of the body as the arm reaches. That distance is eased, or the hand lunges as the edge comes within reach.
+  - **First try, changed after Simone watched it (2026-12-10):** the whole hand was inside the stage, wrapped round the edge as round a pole. It read as holding an invisible rod.
+- **Planned steps.** Every foot has a place each frame, on the floor or in the air.
+  - A foot is set down where the body will be over it half-way through its stance, facing as the body will then. So the stride follows the speed, and round the curve a foot lands turned into it.
+  - On the floor it stays exactly there: the leg is twisted until the foot points as it landed, then turned at the hip until the ball of the foot is on its spot (measured from the bones, corrected twice a frame). In the air it travels from where it stood to where it lands, leaving and meeting the floor at rest.
+  - The last two steps land in their final places: a step onto the spot, and one to close. It stops and greets with no shuffle after. A foot already where it would land doesn't step.
+  - The body rides at the height that puts its lower foot on the floor (measured from the bones), eased (a spring, `standS`). A foot never goes under the floor: its knee gives by what it would be under. A planted foot can be a little over it for a moment (up to 0.07 on the one step where the walk becomes the run).
+- **One path, no swivel.** It used to walk straight along the screen with the body at 60 degrees, brake, then turn on the spot. Now it walks a straight line it actually faces along (`WALK_YAW`, nearly side-on), then a curve of radius `WALK_TURN` that ends in the middle facing the visitor. Position and facing both come from the distance walked. The last phase, `settle`, is only there for a foot that still has to close.
+  - Walking, the curve took about 1.25 s and five steps (the last one closes the feet), turning at up to 94 degrees a second. Running (see below) the radius is 1.4, not 0.9, so that it still turns at about 100 degrees a second at most (speed over radius; not measured). **The first try was tighter** (radius 0.6: most of the turn in half a second, at 137 degrees a second, then two shuffling steps on the spot). Simone found that turn "not very normal".
+  - **It starts a little further back, so a little smaller** (about 77% on a 960 x 600 stage), and grows as it comes. That is the path being real. A very wide window starts it further back still.
+  - On the same stage the whole entrance takes 5.14 s at a run. Walking it took 5.83 s, and before this layer 5.56 s.
+- **Head and eyes on the way in.** The head is turned a third of the way back to the visitor, so the face shows. The eyes look ahead of the face, a touch back toward the visitor: seen from the side, eyes set dead ahead look as if they glance further away still. As the curve starts the eyes find the visitor, then the head turns, then the body comes round.
+  - **First try:** the eyes aimed along the path while the head was turned to the visitor, a hard sidelong glance. Simone: "his eyes are looking at its left, which is weird".
+- **It runs in (2026-12-10).** Simone, once the walk was right: "maybe it's too slow. Can you make it run?" It speeds up out of the peek to `RUN_V` (2.5 a second; the walk was 1.45) and brakes to stop in the middle. On a 960 x 600 stage the way in takes 2.4 s, not 3.1.
+  - **One cycle, from a walk to a run by the speed** (`run`, 0 to 1 between `WALK_V` and 0.9 `RUN_V`). The first step out and the last few in are the walk's, as before. In between: a foot is planted for less of the cycle (`STANCE` 0.6 to `RUN_STANCE` 0.32, so both feet are off the floor between steps), the steps are a little slower and much longer (`RUN_CADENCE`), the foot lands nearer the body and pushes off from further behind (`RUN_OVER`), the knee gives under the weight and the heel kicks up behind (`KNEE_STANCE_RUN`, `KNEE_SWING_RUN`).
+  - Each foot keeps the share of the cycle it landed with (`st`), so a change of pace never moves a foot that is on the floor or in the air. If the pace picks up while it is planted it leaves the floor sooner.
+  - **The hop** (`RUN_HOP`, 0.055): the body is lowest as the planted leg has taken the weight and highest with both feet in the air. One smooth curve. The legs only set where the bottom of it is.
+  - It leans further forward, the elbows come up and the arms pump.
+  - **Two rules the run needed**, both in "each foot is held to its place": the knee folds no further than leaves the foot 0.15 below the hip (higher than that the leg has two ways to the foot's place and snaps between them: jolts of 20 to 30), and a foot kicked up so far that it points at the floor keeps its twist.
+  - **Tried and dropped:** leaning the whole body into the curve. The inner and outer legs then want the body at different heights, step by step.
+- **Stepping out is no longer a snap.** It starts from two planted feet and speeds up from rest.
+- **Weight and overlap.** The chest's twist runs a beat behind the hips', the head takes most of that twist back out so the face holds steady, and the fingers trail the swinging hands.
+  - **Changed after Simone watched it again (2026-12-10):** the grip, the eyes and the turn were right and the walk felt natural, but "it feels like the whole screen is vibrating when it's walking". Two things shook the figure at every step, four times a second. The body rode exactly at the height of its taller leg, and that is the back leg, up on its toes, until the frame it lifts: the body then dropped 0.04 in two frames. And each footfall kicked the squash, the head and the shoulders. The height is now eased and the kicks are gone. The top of the head moved up and down at up to 3.2 units a second; now 0.23.
+- **The key light follows the chibi**, so it has its self-shadows at the edge of the stage too. They used to sweep on halfway through the walk.
+- **Reduced motion:** no entrance. The chibi is in its place with its name tag and waves, without the hop.
+- Also fixed: `npm run clip-proof` pointed at a build stage that had been renamed.
+- New: `npm run motion-check`, the `entrance` shot list, the peek in `clearance-check`.
+- Run in real time in the lab (`?live`) with reduced motion off and on: peek, walk, settle, hop, wave; and no entrance, no hop, wave. No page errors.
+- The entrance was measured on 390 x 760, 960 x 600, 1440 x 900 and 2560 x 900 stages: no foot slides, the knuckles hold, no foot under the floor.
+- Not checked: a real GPU. Software rendering shows the poses, not the feel or the timing.
+- Merged with `main`'s name tag change (merge 67c3076): the tag stays hidden until the chibi has stopped in the middle (main's rule, now reading this layer's phases), and the floor shadow comes up once it is out from behind the edge. The baseline shots differ from `pre-entrance` only in the tag.
+
 ### Phase 7: copy (`src/content.js`)
 
 - Three sentences of the project's text on the site: the model's size (1.8 MB, and 0.9 MB for phones), what is animated in code (the hair and hood, the laptop), and the face (real eyelids, lips and teeth as morph targets, brows on bones; the shader draws the eyes). The old text said the shader blinks the eyelids and moves the mouth, which stopped being true with the face rig.
@@ -437,14 +491,15 @@ Setup on a new machine:
 
 ## Remaining
 
-Every phase is done. What is left needs a person:
+Polish layers 2 and 3 (see Status). Of what is built, this needs a person:
 
+- The entrance on a real screen: `npm run dev` and reload Home, or `/chibi-lab.html?live`. Whether the fingers read as holding the edge, whether the eyes look right on the way in, and whether the curve and the last two steps look natural.
 - A look on a real screen and a real phone (everything here was rendered with software GL): smoothness as described below, the lighter model on a phone, the laptop at page size.
 
 ## Checking each phase
 
 - `npm run optimize-model` (it ends with verify-model) and `npm run build`.
 - `npm run shots -- baseline`: states that shouldn't change must show no diff; the changed ones get reviewed by eye.
-- `npm run pacer-check`, `npm run clip-proof` and `npm run clearance-check`.
+- `npm run pacer-check`, `npm run clip-proof`, `npm run clearance-check` and `npm run motion-check`.
 - Smoothness needs a real screen: `npm run dev`, open the site in Chrome with the GPU on, spin and hop the chibi for 10 s, then run `__chibi.stats()` in the console. On a 120 Hz screen `screenHz` should read about 120 with `drawEvery: 1`, and nearly all of `msBetweenDraws` should fall in `7-10`.
 - At the end, a full pass on the real site with `npm run dev`: entrance, chat with the preset chips (thinking, laptop, talking, aha), idle, sleep and wake, high five, phone size.

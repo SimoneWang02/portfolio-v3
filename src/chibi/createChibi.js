@@ -89,6 +89,7 @@ function rigArm(model, side) {
     handRest: hand.bone.getWorldQuaternion(new THREE.Quaternion()),          // model space
     palmRestInv: handFrame(fingers.axis, fingers.palm, new THREE.Quaternion()).invert(), // the hand's own frame at rest: which way its fingers point and its palm faces
     len: a.distanceTo(b) + b.distanceTo(h),             // shoulder -> wrist
+    upper: a.distanceTo(b), lower: b.distanceTo(h), bend0: dir.angleTo(foreDir), // (bend0: the elbow's bend as modelled)
     sign: Math.sign(dir.x),                             // +1: arm on the screen-right side
     elbowAxis: new THREE.Vector3().crossVectors(dir, Z).normalize(), // +angle bends the forearm forward
   };
@@ -99,12 +100,14 @@ function rigLeg(model, side) {
   const foot = rigBone(model, `mixamorig${side}Foot`);
   const pos = (r) => r.bone.getWorldPosition(new THREE.Vector3());
   const a = pos(up), b = pos(knee), c = pos(foot);
-  const toe = model.getObjectByName(`mixamorig${side}ToeBase`).getWorldPosition(new THREE.Vector3());
+  const ball = model.getObjectByName(`mixamorig${side}ToeBase`), toe = ball.getWorldPosition(new THREE.Vector3());
   return {
-    up, knee, foot,
+    up, knee, foot, ball,
     thigh: a.distanceTo(b), shin: b.distanceTo(c),
     toe: Math.hypot(toe.z - c.z, c.y - toe.y),  // ankle -> ball of the foot, the pivot when the heel lifts
     sign: Math.sign(a.x),                        // +1: leg on the screen-right side
+    rest: [toe.x, toe.z],                        // the ball of the foot, standing: beside and ahead of the middle
+    floor: toe.y,                                // and that far off the floor
   };
 }
 
@@ -267,7 +270,7 @@ function loadModel() {
 }
 
 // scratch objects for posing
-const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 
 // shoulder pose: the collarbone turns to `lift` the shoulder joint (1: a full shrug) and `push` it forward
 // (-1: pulled back). Call before poseArm, which reads the turn.
@@ -294,6 +297,29 @@ function poseArm(a, { out, fwd, bend, curl = 0, twist = 0 }) {
   poseBone(a.fore, _q);
 }
 
+// hold a hand on a spot (world): the elbow bends to the spot's distance from the shoulder, then the arm turns at
+// the shoulder to carry the wrist onto it. `w`: how far to go, from the arm's own `pose` (0) to the spot (1).
+// (Call once the body is placed for the frame; it poses the arm again.)
+const _sh = new THREE.Vector3(), _to = new THREE.Vector3(); // (its own: poseArm uses the shared ones)
+function reachTo(a, pose, spot, w) {
+  a.arm.bone.getWorldPosition(_sh);
+  const d = THREE.MathUtils.clamp(_sh.distanceTo(spot), 0.3 * a.len, 0.98 * a.len);
+  const bend = Math.PI - Math.acos((a.upper ** 2 + a.lower ** 2 - d * d) / (2 * a.upper * a.lower)) - a.bend0;
+  poseArm(a, { ...pose, bend: pose.bend + (bend - pose.bend) * w });
+  a.hand.bone.getWorldPosition(_to).sub(_sh).normalize();
+  _q2.identity().slerp(_q.setFromUnitVectors(_to, _v3.copy(spot).sub(_sh).normalize()), w); // the turn, in the world
+  a.clav.bone.getWorldQuaternion(_q3);
+  a.arm.bone.quaternion.premultiply(_q.copy(_q3).invert().multiply(_q2).multiply(_q3));
+}
+
+// leg pose: `hip` swings it forward, `roll` out to the screen-right side, `turn` twists it about the upright
+// (rad); `knee` bends it, and the foot is kept flat to the floor but for `toes` (+ toes down)
+function poseLeg(lg, { hip, knee, toes, roll, turn }) {
+  poseBone(lg.up, _q.setFromAxisAngle(Y, turn).multiply(_q2.setFromAxisAngle(Z, roll)).multiply(_q3.setFromAxisAngle(X, -hip)));
+  poseBone(lg.knee, _q.setFromAxisAngle(X, knee));
+  poseBone(lg.foot, _q.setFromAxisAngle(X, hip - knee).multiply(_q2.setFromAxisAngle(Z, -roll)).multiply(_q3.setFromAxisAngle(X, toes)));
+}
+
 // talking gestures: [screen-left arm, screen-right arm] (see poseArm)
 // (fwd + bend ~1.6 holds the forearm level, at about waist height)
 const REST = { out: 0.3, fwd: 0.2, bend: 0.5 };
@@ -316,16 +342,16 @@ const GESTURES = {
 };
 const TALK_GESTURES = ["explainL", "explainR", "open", "present", "rest"];
 
-// turn the wrist so the palm faces `palmDir` with the fingers pointing up (model space), blended by `w`;
-// `tilt` leans the fingers outward (+) / inward (-). Most of the turn's roll about the forearm goes to the
+// turn the wrist so the palm faces `palmDir` with the fingers pointing up, or along `fingers` (model space),
+// blended by `w`; `tilt` leans the fingers outward (+) / inward (-). Most of the turn's roll about the forearm goes to the
 // forearm (FORE_ROLL): twisted at the wrist alone, the skin there wrings thin (the cuffs are pinned to the
 // forearm, see scripts/cuff-weights.mjs), while the round sleeve hides the roll. The wrist's bend is capped
 // (WRIST_MAX, rad): bent much further, the heel of the palm folds into the cuff and its hem pokes through.
 const FORE_ROLL = 0.75, WRIST_MAX = 1.1;
 const _q4 = new THREE.Quaternion(), _q5 = new THREE.Quaternion(), _q6 = new THREE.Quaternion();
 const _up = new THREE.Vector3(), _axis = new THREE.Vector3();
-function aimPalm(model, a, palmDir, w, tilt = 0) {
-  _up.set(a.sign * (0.25 + tilt), 1, 0);                                // fingers up, a little outward
+function aimPalm(model, a, palmDir, w, tilt = 0, fingers) {
+  if (fingers) _up.copy(fingers); else _up.set(a.sign * (0.25 + tilt), 1, 0); // fingers up, a little outward
   handFrame(_up, palmDir, _q3).multiply(a.palmRestInv).multiply(a.handRest); // wanted, model space
   model.getWorldQuaternion(_q5).invert().multiply(a.fore.bone.getWorldQuaternion(_q2)); // forearm, model space
   _q5.invert().multiply(_q3);                                           // -> hand's local rotation
@@ -350,6 +376,7 @@ const EASE = {
   io: (x) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2), // ease in-out (cubic)
   o: (x) => 1 - (1 - x) ** 3,                                     // ease out: fast, then settling
   i: (x) => x * x * x,                                            // ease in: accelerating
+  s: (x) => (1 - Math.cos(Math.PI * x)) / 2,                      // ease in-out, gentler: no sudden change of pace half-way
   bo: (x) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2,         // ease out, overshooting ~8% then settling
 };
 // keyframe track: [[time, value, ease of the segment arriving at this key], ...]
@@ -371,33 +398,63 @@ const PEEK = {
   look: [[0, -0.25], [1.1, -0.25], [1.45, -0.05], [1.8, -0.42, "o"], [2.7, -0.34]],
   tilt: [[0, 0], [1.85, 0], [2.25, -0.2], [2.7, -0.14]],                  // curious head tilt
 };
+// The hand on the edge: the screen-right hand's fingers come over the stage's edge before the head does, and
+// hold on there while it leans out. Only the fingers show: the knuckles sit on the edge, the palm and thumb
+// stay out of sight behind it, as a hand holds the edge of a door. GRIP_AT: where the knuckles are, from the
+// edge at the chibi's depth (x: into the stage, y: height, z: in front of the body, clear of the chest once
+// it has leaned out: nearer than that while the arm can't reach so far); `palm`: from wrist to knuckles;
+// `fingers`: the way they point. GRIP: the arm's own pose meanwhile (reachTo does the rest).
+const GRIP_AT = { x: -0.01, y: 0.82, z: 0.3, palm: 0.12, fingers: new THREE.Vector3(1, 0, 0.25).normalize() };
+const GRIP = { out: 1.1, fwd: 0.6, bend: 0.5, lift: 0.25, push: 0.5 };
 const PEEK_OUT = 2.7, PEEK_YAW = 0.35;  // when it steps out; body turned a little toward the middle meanwhile
-const WALK_YAW = 1.05;  // 3/4 profile while walking, looking where it's going until it's nearly there
-const WALK_V = 1.45, WALK_ACC = 3.2, WALK_DEC = 1.4, CADENCE = 2.1; // units/s, units/s², cycles/s at full speed
-const STANCE = 0.6;     // fraction of the walk cycle a foot is planted
+const HIDE = 0.55, SLIDE = 0.3;         // how far past the stage's edge it waits (the big head just hidden); the peek's half-step
+// The way in: a straight line, the body turned WALK_YAW from facing the visitor (so the face still shows), then
+// a curve of radius WALK_TURN round to face them, arriving dead center. It faces the way it walks all along:
+// its own steps bring it round, with no turn on the spot at the end.
+const WALK_YAW = 1.5, WALK_TURN = 1.4;
+// It runs in: up to RUN_V, then brakes to stop dead center. Below WALK_V its steps are a walk's (the first
+// one out and the last few in); between the two the walk turns into the run, and back.
+const WALK_V = 1.45, CADENCE = 2.1;        // walking pace: units/s, and cycles/s at that pace
+const RUN_V = 2.5, RUN_CADENCE = 1.9;      // the run's
+const WALK_ACC = 3.2, WALK_DEC = 3.2;        // units/s²: speeding up, braking
+// fraction of the cycle a foot is planted. At a run it's under half: both feet are off the floor between steps
+const STANCE = 0.6, RUN_STANCE = 0.32;
+const RUN_OVER = 0.35;   // how far through a run's step the body is over the planted foot (a walk's: halfway)
+const RUN_HOP = 0.055, RUN_LOW = 0.6;   // how much higher the body rides between a run's steps than at its lowest, that far through a foot's time on the floor
 
 // knee bend through the cycle (× stride size): never locked straight, so the walk stays soft and bouncy.
 // Planted: lands with a soft knee, sinks into it taking the weight, rises over the foot, bends for the push-off.
 // Swinging: folds right up to lift the foot clear, then reaches out to land.
-const KNEE_STANCE = [[0, 0.25], [0.2, 0.45], [0.5, 0.28], [1, 0.6]];
-const KNEE_SWING = [[0, 0.6], [0.35, 1.4], [1, 0.25]];
+const KNEE_STANCE = [[0, 0.25], [0.2, 0.45, "s"], [0.5, 0.28, "s"], [1, 0.6, "s"]];
+const KNEE_SWING = [[0, 0.6], [0.35, 1.4, "s"], [1, 0.25, "s"]];
+// At a run. Planted: the knee gives under the weight (by about the hop's height, so the foot stays on the
+// floor as the body dips) and pushes off nearly straight. Swinging: the heel kicks up behind, then reaches.
+// (It folds deepest as the foot passes under the body, and no deeper than this: a foot kicked up to the hip's
+// height while the thigh is still behind has no one way down to its place, and the leg snaps between two.)
+const KNEE_STANCE_RUN = [[0, 0.35], [0.55, 0.52, "s"], [1, 0.25, "s"]];
+const KNEE_SWING_RUN = [[0, 0.25], [0.5, 1.55, "s"], [1, 0.35, "s"]];
 
-// one leg's pose at walk phase `ph` (0..1, heel strike at 0) for stride amplitude A (rad):
-// hip swing (+ forward), knee bend, extra foot pitch (+ toes down) on top of keeping the foot flat
+// one leg's pose at walk phase `ph` (0..1, heel strike at 0) for stride amplitude A (rad), planted for the
+// first `st` of the cycle, `run` of the way from a walk to a run:
+// hip swing (+ forward), knee bend, extra foot pitch (+ toes down) on top of keeping the foot flat.
+// (The hip here is the even cycle's, for the arms to swing against: the legs' own come from where the feet belong, see "each foot is held to its place" in update.)
 const _leg = { hip: 0, knee: 0, toes: 0 };
-function gaitLeg(ph, A) {
+function gaitLeg(ph, A, st = STANCE, run = 0) {
   const g = Math.min(1.2, A / 0.45);              // stride size relative to a full walking stride
-  if (ph < STANCE) {                              // planted: the body vaults over the foot
-    const s = ph / STANCE;
+  const heel = 0.25 * (1 - 0.8 * run);            // (a run lands nearly flat-footed)
+  const knee = (walk, ran, x) => { const k = track(walk, x); return k + (track(ran, x) - k) * run; };
+  if (ph < st) {                                  // planted: the body vaults over the foot
+    const s = ph / st;
     _leg.hip = A * (1 - 2 * s);
-    _leg.knee = g * track(KNEE_STANCE, s);
+    _leg.knee = g * knee(KNEE_STANCE, KNEE_STANCE_RUN, s);
     // lands on the heel and rolls flat, then the heel peels up for the push-off
-    _leg.toes = g * (0.55 * smooth((s - 0.6) / 0.4) - 0.25 * (1 - smooth(s / 0.15)));
+    _leg.toes = g * (0.55 * smooth((s - 0.6) / 0.4) - heel * (1 - smooth(s / 0.15)));
   } else {                                        // swinging through: knee folds to clear the floor
-    const u = (ph - STANCE) / (1 - STANCE);
+    const u = (ph - st) / (1 - st);
     _leg.hip = -A * Math.cos(Math.PI * u);
-    _leg.knee = g * track(KNEE_SWING, u);
-    _leg.toes = g * (0.55 * (1 - smooth(u / 0.3)) - 0.25 * smooth((u - 0.55) / 0.45)); // toes up to meet the floor
+    // (a step too small to fold the knee much still picks the foot up)
+    _leg.knee = g * knee(KNEE_SWING, KNEE_SWING_RUN, u) + 0.35 * Math.sin(Math.PI * u) * Math.max(0, 1 - 2 * g);
+    _leg.toes = g * (0.55 * (1 - smooth(u / 0.3)) - heel * smooth((u - 0.55) / 0.45)); // toes up to meet the floor
   }
   return _leg;
 }
@@ -474,7 +531,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
   key.shadow.radius = 4;
-  scene.add(key);
+  scene.add(key, key.target); // (both follow the chibi: see update)
   const fill = new THREE.DirectionalLight(0xe0f2fe, 0.7); // front-left fill, keeps the shadow side readable
   fill.position.set(-3, 1.5, 3); scene.add(fill);
   const rim = new THREE.DirectionalLight(0xc4b5fd, 2.0);
@@ -535,7 +592,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     body.add(laptop.group);
     onLoaded?.();
     if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
-    else if (miniT) greet(); else startEntrance(); // plays even with reduced motion: it's brief, and the site's first impression
+    else if (miniT || reduceMotion) greet(); // (reduced motion: no walking in. It's there already, and waves)
+    else startEntrance();
   }, (err) => {
     if (disposed) return;
     console.error(err);
@@ -674,30 +732,72 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     return best;
   }
 
-  // say hi: a hop, then a wave (beaming)
+  // say hi: a hop (not with reduced motion), then a wave (beaming)
   function greet() {
-    hop(1);
+    if (!reduceMotion) hop(1);
     later(() => { waveT = 0; grin(1.6); }, 250);
   }
 
-  // entrance: hidden just past the stage's left edge, it leans out to peek at the visitor (see PEEK),
-  // then falls out of the lean into a walk to the middle, turns to face them (head first) and greets
-  // phases: "peek" -> "walk" -> "turn"
-  let enter = null;                       // { t, phase, x0, x, v, a } while entering
+  // entrance: hidden just past the stage's left edge, it leans out to peek at the visitor (see PEEK), then
+  // falls out of the lean into a walk that curves round to face them in the middle (see WALK_YAW), and greets
+  // phases: "peek" -> "walk" -> "settle" (stopped: a last small step brings the feet together)
+  let enter = null;                       // { t, phase, x, z, s, v, a, ... } while entering (see planWalk)
   const tagS = spring(1);                 // name tag size: hidden through the entrance, pops up as it stops in the middle
   const outS = spring(1);                 // out from behind the edge (0 while peeking): how strong the floor shadow is
-  const gait = { ph: 0, A: 0 };           // walk cycle phase (cycles) and stride amplitude (hip swing, rad)
-  const legPose = [{ hip: 0, knee: 0, toes: 0 }, { hip: 0, knee: 0, toes: 0 }]; // this frame's, per rig.legs
+  const gait = { on: false, ph: 0, A: 0 }; // walking; the cycle's phase (cycles) and the stride (hip swing, rad)
+  // each leg's pose this frame (per rig.legs; see poseLeg), and its foot: `down` on the floor, at world (x, z),
+  // facing `yaw` (`fresh`: put down where it stands, the spot not noted yet; `held`: down through its turn to
+  // step, being in place already); `tx`, `tz`, `tyaw`: where the ball of the foot belongs this frame; `st`: how much of this cycle it is planted for
+  const newLeg = () => ({ hip: 0, knee: 0, toes: 0, roll: 0, turn: 0 });
+  const legPose = [newLeg(), newLeg()];
+  const feet = [0, 1].map(() => ({ down: false, fresh: false, held: false, x: 0, z: 0, yaw: 0, tx: 0, tz: 0, tyaw: 0, st: STANCE }));
+  const _way = { x: 0, z: 0 };
   const upperLean = spring();             // upper body pitch, lagging behind speed changes (overlapping action)
+  const chestTwist = spring();            // the chest's counter-twist, a beat behind the hips' (walking)
+  const standS = spring();                // how far the bent, striding legs lower the body (walking)
+  let standT = 0;                         // (what that spring is after)
   const bodyPitch = spring();             // whole-body lean into the walk
-  function startEntrance() {
-    const halfW = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * fullZ * camera.aspect;
-    // the screen's left edge, allowing for the view being shifted right (shiftPx)
-    const x0 = -halfW * (1 + 2 * shiftPx / width) - 0.55; // just far enough out that the big head is hidden
-    enter = { t: 0, phase: "peek", x0, x: x0, v: 0, a: 0 };
-    tagS.x = outS.x = 0; gait.A = 0;
+  const gripS = spring(); let gripW = 0, gripZ = 0;  // how far the hand is held to the stage's edge (the peek): eased, 0..1; and how far forward
+  const _gf = new THREE.Vector3(), _gn = new THREE.Vector3(), _wrist = new THREE.Vector3(), _spot = new THREE.Vector3(), _off = new THREE.Vector3(), _shoulder = new THREE.Vector3();
+  // the stage's left edge as a world x, at height y and depth z (the view may be shifted aside: see applyShift)
+  const _ea = new THREE.Vector3(), _eb = new THREE.Vector3();
+  function edgeX(y, z) {
+    camera.updateMatrixWorld();
+    _ea.set(-1, -1, 0.5).unproject(camera).sub(camera.position);
+    _eb.set(-1, 1, 0.5).unproject(camera).sub(camera.position);
+    _ea.cross(_eb);                       // the normal of the plane of everything drawn on that edge
+    return camera.position.x - (_ea.y * (y - camera.position.y) + _ea.z * (z - camera.position.z)) / _ea.x;
   }
-  function endEntrance() { enter = null; root.position.x = 0; gait.A = 0; }
+  // the way in (see WALK_YAW): from where it steps out, (px, pz), `len` of straight line, then the curve of
+  // radius `R`; `S` is all of it. Laid out so that it waits HIDE past the stage's edge, wherever that edge is.
+  function planWalk(e) {
+    const s = Math.sin(WALK_YAW), c = Math.cos(WALK_YAW);
+    const e0 = edgeX(1.4, 0), e1 = e0 - edgeX(1.4, -1), hide = HIDE - SLIDE; // the edge at depth z: e0 + e1 * z
+    e.R = WALK_TURN;
+    e.len = (hide - e0 - e.R * (1 - c) + e1 * e.R * s) / (s - e1 * c);
+    if (e.len < 0) { // a narrow stage: no room for the straight, and a tighter curve
+      e.len = 0; e.R = clamp((hide - e0) / Math.max(0.2, 1 - c - e1 * s), 0.2, WALK_TURN);
+    }
+    e.S = e.len + e.R * WALK_YAW;
+    e.px = -e.R * (1 - c) - e.len * s; e.pz = -e.R * s - e.len * c;
+  }
+  const wayYaw = (e, s) => WALK_YAW - clamp((s - e.len) / e.R, 0, WALK_YAW); // which way the way runs, `s` along it
+  function wayAt(e, s, out) {             // where the way is, `s` along it (into `out`); returns which way it runs there
+    const yaw = wayYaw(e, s), d = Math.min(s, e.len);
+    if (s > e.len) { out.x = -e.R * (1 - Math.cos(yaw)); out.z = -e.R * Math.sin(yaw); }
+    else { out.x = e.px + d * Math.sin(WALK_YAW); out.z = e.pz + d * Math.cos(WALK_YAW); }
+    return yaw;
+  }
+  function startEntrance() {
+    enter = { t: 0, phase: "peek", x: 0, z: 0, s: 0, v: 0, a: 0 };
+    planWalk(enter);
+    tagS.x = outS.x = 0;
+  }
+  function endEntrance() {
+    enter = null; root.position.x = root.position.z = 0;
+    gait.on = false; gait.A = 0;
+    for (let i = 0; i < 2; i++) { Object.assign(legPose[i], newLeg()); feet[i].down = feet[i].held = false; }
+  }
 
   function hop(power = 1) {
     if (hopPhase) { nextHop = Math.max(nextHop, power); return; } // already hopping: go again on landing
@@ -939,67 +1039,101 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       if (!windup && Math.abs(spinS.x - Math.PI * 2) < 0.02 && Math.abs(spinS.v) < 0.3) { spinS.x = spinS.v = 0; spinT = -1; }
     }
 
-    // entrance: peek (keyframed), then walk on and turn to face the visitor
-    let peekLean = 0, peekLook = 0, peekTilt = 0, enterYaw = 0, yawFreq = 2.5, turnA = 0;
+    // entrance: peek (keyframed), then walk on, curving round to face the visitor
+    let peekLean = 0, peekLook = 0, peekTilt = 0, enterYaw = 0;
     if (enter && model) {
       const e = enter, t0 = e.t;
       e.t += dt;
       const at = (s) => t0 < s && e.t >= s;   // crossed time s this frame
       if (e.phase === "peek") {
+        planWalk(e);                          // (again each frame: the stage may be resized while it waits)
         peekLean = track(PEEK.lean, e.t); peekLook = track(PEEK.look, e.t); peekTilt = track(PEEK.tilt, e.t);
-        e.x = e.x0 + track(PEEK.slide, e.t);
+        e.x = e.px - SLIDE + track(PEEK.slide, e.t); e.z = e.pz;
         enterYaw = PEEK_YAW;
         if (at(1.2) && blinkT < 0) blinkT = 0;                          // settling in for a look
-        if (at(1.2)) express("curious", 1.1);                           // who's there?
+        if (at(1.2)) { express("curious", 1.1); flick(handR, 2.5); }    // who's there? (the fingers tighten on the edge)
         if (at(2.05) && blinkT < 0) { blinkT = 0; doubleBlink = true; } // curious double blink
         if (at(2.3)) grin(1);                                           // there you are
-        if (e.t >= PEEK_OUT) { e.phase = "walk"; e.tOut = e.t; e.leanOut = peekLean; e.v = 0.9; }
+        if (e.t >= PEEK_OUT) {
+          e.phase = "walk"; e.tOut = e.t; e.leanOut = peekLean;
+          flick(handR, -4);                   // the hand lets go of the edge
+          // both feet down where they stand; the leg on the side it's heading for steps out first
+          const lead = model.userData.rig.legs[0].sign > 0 ? 0 : 1;
+          gait.on = true; gait.ph = (STANCE - lead * 0.5 + 1) % 1;
+          for (const ft of feet) { ft.down = ft.fresh = true; ft.st = STANCE; }
+        }
       }
       if (e.phase === "walk") {
         // falls out of the lean into the first step: the lean unwinds while the body carries on forward
         peekLean = e.leanOut * (1 - EASE.io(Math.min(1, (e.t - e.tOut) / 0.7)));
-        enterYaw = WALK_YAW; yawFreq = 2;
-        // accelerate to walking pace, then brake evenly to stop dead center
-        const dist = -e.x, v = Math.max(Math.min(WALK_V, e.v + WALK_ACC * dt, Math.sqrt(2 * WALK_DEC * dist)), 0.04);
+        // speeds up into a run, then brakes evenly to stop dead center
+        const v = Math.min(RUN_V, e.v + WALK_ACC * dt, Math.sqrt(2 * WALK_DEC * (e.S - e.s)));
         e.a = (v - e.v) / dt; e.v = v;
-        e.x = Math.min(0, e.x + v * dt);
-        if (e.x === 0) { e.phase = "turn"; e.v = e.a = 0; }
+        e.s += v * dt;
+        if (e.S - e.s < 1e-3) { e.s = e.S; e.phase = "settle"; e.v = e.a = 0; }
+        // where that is along the way, and which way the way runs there
+        enterYaw = wayAt(e, e.s, e);
       }
-      if (e.phase === "turn") {
-        // head leads, then the body comes round with a couple of small shuffling steps
-        enterYaw = 0; yawFreq = 1.3;
-        turnA = Math.min(0.2, Math.abs(bodyYaw.v) * 0.07);
-        if (Math.abs(bodyYaw.x) < 0.03 && Math.abs(bodyYaw.v) < 0.2) { endEntrance(); greet(); }
+      if (e.phase === "settle") {
+        // stopped. A foot left behind, ahead or turned aside steps into place (the worse one first); then it greets
+        enterYaw = 0;
+        const off = (i) => Math.abs(legPose[i].hip) + Math.abs(legPose[i].roll) + Math.abs(legPose[i].turn);
+        if (feet[0].down && feet[1].down && !feet[0].fresh && !feet[1].fresh) {
+          const i = off(0) > off(1) ? 0 : 1;
+          if (off(i) > 0.08) gait.ph = (feet[i].st - i * 0.5 + 1) % 1; // it lifts now
+          else if (Math.abs(bodyYaw.x) < 0.03 && Math.abs(bodyYaw.v) < 0.2) { endEntrance(); greet(); }
+        }
       }
-      if (enter) root.position.x = e.x;
+      if (enter) { root.position.x = e.x; root.position.z = e.z; }
     }
     stepSpring(outS, enter && (enter.phase === "peek" || enter.t - enter.tOut < 0.35) ? 0 : 1, 3, 0.45, dt); // once it's upright
     stepSpring(tagS, enter && (enter.phase === "peek" || enter.phase === "walk") ? 0 : 1, 3, 0.45, dt);
-    // body lean into the walk, and the upper body lagging speed changes (pitching forward as it brakes)
-    stepSpring(bodyPitch, enter?.phase === "walk" ? 0.07 * enter.v / WALK_V : 0, 1.6, 0.8, dt);
+    const walkV = enter?.phase === "walk" ? enter.v : 0;
+    const run = THREE.MathUtils.smoothstep(walkV, WALK_V, 0.9 * RUN_V);   // how much of a run it is: 0 a walk, 1 a run
+    // body lean into the walk (more at a run), and the upper body lagging speed changes (pitching forward as it brakes)
+    stepSpring(bodyPitch, enter?.phase === "walk" ? 0.07 * enter.v / WALK_V + 0.05 * run : 0, 1.6, 0.8, dt);
     stepSpring(upperLean, enter?.phase === "walk" ? -0.06 * enter.a / WALK_ACC : 0, 2.2, 0.4, dt);
 
-    // walk cycle: stride length follows speed, so the planted foot stays put on the floor
+    // walk cycle: a foot stays where it is set down while the body passes over it, then swings to where the body
+    // will be over it next (the feet are held to their places further down, once the body is placed)
     const L = model?.userData.rig.legLen ?? 1;
-    const walkV = enter?.phase === "walk" ? enter.v : 0;
-    const cadence = walkV > 0 ? CADENCE * (0.55 + 0.45 * walkV / WALK_V) : 2.2;
-    const vf = walkV / Math.sin(THREE.MathUtils.clamp(bodyYaw.x, 0.5, 1.4)); // speed along the way it faces
-    gait.A = Math.max(Math.asin(Math.min(0.6, vf * STANCE / (2 * L * cadence))), turnA);
-    if (gait.A > 0.003) gait.ph = (gait.ph + cadence * dt) % 1;
-    let gaitSway = 0;
-    if (model && gait.A > 0.003) {
-      const legs = model.userData.rig.legs;
-      let stand = 0;
+    const st = lerp(STANCE, RUN_STANCE, run);
+    const cadence = walkV > 0 ? lerp(CADENCE * (0.55 + 0.45 * Math.min(1, walkV / WALK_V)), RUN_CADENCE, run) : 2.2;
+    gait.A = Math.asin(Math.min(0.6, walkV * st / (2 * L * cadence)));       // the stride (how far the knees and toes work)
+    let gaitSway = 0, gaitHop = 0;
+    if (model && gait.on && enter) {
+      const legs = model.userData.rig.legs, left = enter.S - enter.s;
+      gait.ph = (gait.ph + cadence * dt) % 1;
       for (let i = 0; i < 2; i++) {
-        const { hip, knee, toes } = gaitLeg((gait.ph + i * 0.5) % 1, gait.A);
-        const p = legPose[i]; p.hip = hip; p.knee = knee; p.toes = toes;
-        // how tall the leg stands (rising onto the ball of the foot as the heel lifts); the taller one is on the floor
-        stand = Math.max(stand, legs[i].thigh * Math.cos(hip) + legs[i].shin * Math.cos(knee - hip) + legs[i].toe * Math.sin(Math.max(0, toes)));
+        const ph = (gait.ph + i * 0.5) % 1, ft = feet[i], p = legPose[i];
+        if (ph < ft.st) ft.st = Math.max(ph, Math.min(ft.st, st));   // the pace has picked up since it landed: it leaves the floor sooner
+        const swing = ph >= ft.st;
+        // where it is set down next: under the body as that will be half-way through the foot's stance, facing as
+        // the body will then. So the stride follows the speed, round the curve a foot lands turned into it, and
+        // the last steps land in their places side by side: a step onto the spot, and one to close.
+        // (walking, the body is over the foot halfway through its time on the floor; at a run sooner: it lands
+        // nearer the body and pushes off from further behind)
+        const u = swing ? (ph - ft.st) / (1 - ft.st) : 1, T = ((1 - u) * (1 - ft.st) + lerp(0.5, RUN_OVER, run) * st) / cadence;
+        let d = Math.min(left, (walkV + Math.min(RUN_V, walkV + WALK_ACC * T)) / 2 * T);
+        if (left - d < 0.08) d = left;       // (all but there: there)
+        const yaw = wayAt(enter, enter.s + d, _way), c = Math.cos(yaw), sn = Math.sin(yaw), [rx, rz] = legs[i].rest;
+        const lx = _way.x + rx * c + rz * sn, lz = _way.z - rx * sn + rz * c;
+        if (!swing) {
+          if (!ft.down) { ft.down = true; ft.x = lx; ft.z = lz; ft.yaw = yaw; ft.st = st; }   // it lands (planted for as long as its pace now asks)
+          ft.held = false;
+        } else if (ft.down && !ft.held && !ft.fresh) { // its turn to step: unless it stands where it would land
+          if (Math.hypot(lx - ft.x, lz - ft.z) < 0.03 && Math.abs(yaw - ft.yaw) < 0.1) ft.held = true; else ft.down = false;
+        }
+        const { knee, toes } = gaitLeg(ft.down && swing ? 0.5 * ft.st : ph, gait.A, ft.st, run);
+        p.knee = knee; p.toes = toes;
+        const k = ft.down ? 0 : smooth(u);   // in the air: from where it stood to where it lands, leaving and meeting the floor at rest
+        ft.tx = lerp(ft.x, lx, k); ft.tz = lerp(ft.z, lz, k); ft.tyaw = lerp(ft.yaw, yaw, k);
       }
-      y += stand - L;
       // hips shift over the planted foot
       gaitSway = legs[0].sign * 0.03 * Math.min(1.2, gait.A / 0.45) * Math.sin(2 * Math.PI * (gait.ph - 0.05));
-    } else legPose[0].hip = legPose[1].hip = legPose[0].knee = legPose[1].knee = legPose[0].toes = legPose[1].toes = 0;
+      // at a run the body rises between steps: lowest as the planted leg has taken the weight, highest with both feet in the air
+      gaitHop = run * RUN_HOP * Math.sin(2 * Math.PI * (gait.ph - RUN_LOW * st)) ** 2;
+    }
 
     // blink: quick close, slower open; sometimes a double blink
     if (auto && blinkT < 0 && t >= nextBlink) { blinkT = 0; doubleBlink = rand() < 0.2; }
@@ -1079,11 +1213,11 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     if (enter) {
       if (enter.phase === "peek") { tp = 0.04; ty = peekLook; tr = 0.35 * peekLean + peekTilt; } // keeps the eyes nearer level than the lean
-      else if (enter.phase === "walk") {   // looks where it's going; turns its head to the visitor on the last steps
-        const near = 1 - THREE.MathUtils.smoothstep(-enter.x, 0.05, 0.45);
-        tp = -0.03; ty = -(0.12 + 0.5 * near) * bodyYaw.x; tr = 0.35 * peekLean;
+      else if (enter.phase === "walk") {   // turned a little to the visitor, so the face shows; onto them round the curve, ahead of the body
+        const arc = enter.R * WALK_YAW, near = 1 - THREE.MathUtils.smoothstep(enter.S - enter.s, 0.35 * arc, 0.95 * arc);
+        tp = -0.03; ty = -(0.3 + 0.55 * near) * bodyYaw.x; tr = 0.35 * peekLean;
       }
-      else { tp = 0; ty = -bodyYaw.x; tr = 0; }                       // turning: the head gets there first
+      else { tp = 0; ty = -bodyYaw.x; tr = 0; }                       // arriving: the head gets there first
     }
     if (auto && Math.abs(ty - lastYaw) > 0.35 && blinkT < 0) { blinkT = 0; doubleBlink = false; } // blink on a big look
     lastYaw = ty;
@@ -1094,10 +1228,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // they settle back toward the middle. What they show is the aim less the head's turn so far.
     // (yaws here are from facing the visitor: the body's turn, plus the head's on top of it)
     let aimP = 1.7 * tp, aimY = 1.5 * (bodyYaw.x + ty);
-    if (enter?.phase === "walk") {   // ahead and a little down at the path, then onto the visitor before the head turns
-      const noticed = 1 - THREE.MathUtils.smoothstep(-enter.x, 0.35, 0.85);
-      aimY = bodyYaw.x * (1 - noticed); aimP += 0.1 * (1 - noticed);
-    } else if (enter?.phase === "turn") aimY = 0;                                              // on the visitor
+    if (enter?.phase === "walk") {   // ahead of the face and a little down at the path. (Not along the path itself: with the head
+      // turned to the visitor that's a sidelong glance. And a touch back toward the visitor: seen from the side, eyes set dead
+      // ahead look as if they glance further away still.) Onto the visitor as the curve starts, before the head turns.
+      const arc = enter.R * WALK_YAW, noticed = 1 - THREE.MathUtils.smoothstep(enter.S - enter.s, arc - 0.25, arc + 0.25);
+      aimY = 0.85 * (bodyYaw.x + ty) * (1 - noticed); aimP += 0.05 * (1 - noticed);
+    } else if (enter?.phase === "settle") aimY = 0;                                             // on the visitor
     else if (atScreen) { aimP = tp + 0.45; aimY = bodyYaw.x + ty + Math.sin(t * 2.3) * 0.12; }  // down the screen, along its lines
     else if (mood === "thinking" || working) { aimP = tp - 0.4; aimY = bodyYaw.x + ty + thinkSide * 0.45; } // up and off to the side
     else if (mood === "talking") { aimP = 1.7 * 0.3 * visitorP; aimY = 1.5 * (bodyYaw.x + 0.3 * visitorY); } // on the visitor, while the head gestures
@@ -1164,20 +1300,25 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     }
     // walking: each arm swings against the leg on its side, elbows relaxed and bent, folding up on the
     // forward swing and opening on the back swing a beat behind the shoulder (the forearm trails)
+    // peeking: the screen-right hand goes to the stage's edge, open, and closes on it
+    const gripping = enter?.phase === "peek";
+    if (gripping) tr2 = { ...GRIP, hand: enter.t < 0.3 ? "open" : "grip" };
     let armS = [1.4, 0.55]; // joint springs [freq Hz, damping]; the gesturing arm (if any) gets its own
     if (model && gait.A > 0.003) {
       const legs = model.userData.rig.legs, k = legs[0].sign > 0 ? 0 : 1, w = Math.min(1, gait.A / 0.3);
-      const swing = (p, i) => {
-        const hip = legPose[i].hip, lagged = gaitLeg((gait.ph + i * 0.5 + 0.93) % 1, gait.A).hip / gait.A; // -1 .. 1
-        const bend = 0.85 + 0.5 * Math.max(0, -lagged) - 0.3 * Math.max(0, lagged);
-        return { ...p, out: p.out + 0.03 * w, fwd: p.fwd - 0.8 * hip, bend: lerp(p.bend, bend, w) };
+      const swing = (p, i, vel) => {
+        // (at a run the knee comes up high in front, so the thigh swings about a place further forward)
+        const hip = legPose[i].hip, lagged = gaitLeg((gait.ph + i * 0.5 + 0.93) % 1, gait.A, feet[i].st).hip / gait.A; // -1 .. 1
+        const bend = 0.85 + 0.45 * run + (0.5 - 0.3 * run) * Math.max(0, -lagged) - 0.3 * Math.max(0, lagged); // (elbows up at a run)
+        return { ...p, out: p.out + 0.03 * w, fwd: p.fwd - 0.8 * (hip - 0.4 * run), bend: lerp(p.bend, bend, w), sway: clamp(0.06 * vel.fwd, -0.35, 0.35) }; // (the fingers trail the hand)
       };
-      tr2 = swing(tr2, k); tl = swing(tl, 1 - k);
+      tr2 = swing(tr2, k, armRv); tl = swing(tl, 1 - k, armLv);
       armS = [2.4, 0.5];  // loose enough that the hands trail the shoulders a little
     }
     if (working) armS = [2.4, 0.8];
     let gestS = armS, gestArm = null;
     if (mood === "thinking" && !working && model) { gestArm = model.userData.rig.left; gestS = [4, 0.5]; }
+    if (gripping) { gestArm = model.userData.rig.right; gestS = [3, 0.7]; }
     if (debugArm?.left) tl = debugArm.left;
     if (debugArm?.right) tr2 = debugArm.right;
     // pointer cursor wherever a click does something (high five or spin). Only re-checked after the cursor
@@ -1246,26 +1387,24 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
 
     if (model) {
       const rig = model.userData.rig;
+      // walking: which side's leg is forward. The hips twist with it and the chest against it, a beat late;
+      // the head takes most of the chest's twist back out, so the face holds steady over the swinging body
+      const twist = legPose[0].hip * rig.legs[0].sign + legPose[1].hip * rig.legs[1].sign;
+      stepSpring(chestTwist, twist, 2.5, 0.5, dt);
       // head turn split between neck (40%) and head (60%) so it bends naturally
-      _e.set(clamp(head.x.x, -0.45, 0.5), clamp(head.y.x, -0.8, 0.8), clamp(head.z.x, -0.4, 0.4), "YXZ");
+      _e.set(clamp(head.x.x, -0.45, 0.5), clamp(head.y.x - 0.7 * (0.3 * chestTwist.x - 0.15 * twist), -0.8, 0.8), clamp(head.z.x, -0.4, 0.4), "YXZ");
       _q.setFromEuler(_e);
       poseBone(rig.neck, _q2.identity().slerp(_q, 0.4));
       poseBone(rig.head, _q2.identity().slerp(_q, 0.6));
       poseBrows(model.userData.brows, look);
       // torso: the peek's lean curves up through the spine; walking, the pelvis rolls and twists with the
       // strides while the chest counter-twists, and the upper body pitches with speed changes
-      const twist = legPose[0].hip * rig.legs[0].sign + legPose[1].hip * rig.legs[1].sign; // which side's leg is forward
       const pelvisRoll = gaitSway * 1.6;
       poseBone(rig.hips, _q.setFromEuler(_e.set(0, -0.15 * twist, pelvisRoll, "YXZ")));
-      for (const s of rig.spines) poseBone(s, _q.setFromEuler(_e.set(upperLean.x * 0.3, 0.12 * twist, -0.15 * peekLean - 0.4 * pelvisRoll, "YXZ")));
-      poseBone(rig.spine, _q.setFromEuler(_e.set(-breath * 0.015 + nod * 0.05 + upperLean.x * 0.4, 0.06 * twist, -0.15 * peekLean, "YXZ")));
+      for (const s of rig.spines) poseBone(s, _q.setFromEuler(_e.set(upperLean.x * 0.3, 0.12 * chestTwist.x, -0.15 * peekLean - 0.4 * pelvisRoll, "YXZ")));
+      poseBone(rig.spine, _q.setFromEuler(_e.set(-breath * 0.015 + nod * 0.05 + upperLean.x * 0.4, 0.06 * chestTwist.x, -0.15 * peekLean, "YXZ")));
       // legs: hip swing (+ forward), knee bend, and the foot kept flat to the floor plus its own roll
-      rig.legs.forEach((lg, i) => {
-        const { hip, knee, toes } = legPose[i];
-        poseBone(lg.up, _q.setFromAxisAngle(X, -hip));
-        poseBone(lg.knee, _q.setFromAxisAngle(X, knee));
-        poseBone(lg.foot, _q.setFromAxisAngle(X, hip - knee + toes));
-      });
+      rig.legs.forEach((lg, i) => poseLeg(lg, legPose[i]));
       const dl = debugShoulder?.left, dr = debugShoulder?.right;
       poseShoulder(rig.left, dl?.lift ?? shL.lift.x, dl?.push ?? shL.push.x);
       poseShoulder(rig.right, dr?.lift ?? shR.lift.x, dr?.push ?? shR.push.x);
@@ -1287,7 +1426,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // (at the laptop: turned aside, so the visitor sees it and the face both)
     stepSpring(bodyYaw, enter ? enterYaw : working ? workSide * LAPTOP_TURN + pointer.x * 0.08
       : pointer.x * 0.25 * (1 - sleepK) + (mood === "thinking" ? thinkSide * 0.08 + Math.sin(t * 1.5) * 0.04 : 0),
-      enter ? yawFreq : 1, enter ? 0.75 : 0.7, dt);
+      enter ? 2.5 : 1, enter ? 0.75 : 0.7, dt);
     talkLean = lerp(talkLean, mood === "talking" ? 0.035 : 0, 1 - Math.exp(-dt * 4));
     // YXZ: pitch and roll are about the body's own axes, whichever way it's turned
     body.rotation.set(nod * 0.06 + lean + talkLean + sleepK * 0.05 + bodyPitch.x, bodyYaw.x + spinS.x,
@@ -1300,12 +1439,91 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     const sq = THREE.MathUtils.clamp(squash.x, 0.75, 1.3);
     body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
     root.position.y = y;
+    // walking, each foot is held to its place, on the floor or on its way through the air (see the walk cycle):
+    // the leg is twisted until the foot points as it should, then turned at the hip until the ball of the foot is
+    // there, whatever the body above it has done this frame (twice: the second round corrects the first's
+    // small-angle guess). Then the body rides at about the height that puts its lower foot on the floor.
+    // (not on the lab's turntable, which turns the body and so the places' frame)
+    let low = Infinity;   // how far off the floor the lower foot is, with the body where it is
+    const walking = model && gait.on && !debugView?.yaw;
+    // one round of it for a leg: twisted to point the foot, then turned at the hip to place it
+    const hold = (lg, ft, p) => {
+      const dx = lg.ball.getWorldPosition(_v).x - lg.foot.bone.getWorldPosition(_v2).x, dz = _v.z - _v2.z, turn = ft.tyaw - Math.atan2(dx, dz);
+      // (a foot kicked up behind at a run points at the floor, and has no heading to speak of: its twist stays as it was)
+      if (Math.hypot(dx, dz) > 0.4 * lg.toe) p.turn = clamp(p.turn + turn - 2 * Math.PI * Math.round(turn / (2 * Math.PI)), -0.8, 0.8);
+      poseLeg(lg, p);
+      lg.ball.getWorldPosition(_v);
+      const s = Math.sin(ft.tyaw), c = Math.cos(ft.tyaw);  // forward and sideways over the floor, as the foot points
+      const ex = ft.tx - _v.x, ez = ft.tz - _v.z, lever = Math.max(0.15, lg.thigh * Math.cos(p.hip) + lg.shin * Math.cos(p.knee - p.hip));
+      p.hip = clamp(p.hip + (ex * s + ez * c) / lever, -1.1, 1.1);
+      p.roll = clamp(p.roll + (ex * c - ez * s) / lever, -0.6, 0.6);
+      // (the knee folds no further than leaves the foot that 0.15 below the hip: any higher and turning the hip
+      // no longer carries the foot along the floor, the leg has two ways to its place and snaps between them)
+      p.knee = Math.min(p.knee, p.hip + Math.acos(clamp((0.15 - lg.thigh * Math.cos(p.hip)) / lg.shin, -1, 1)));
+      poseLeg(lg, p);
+    };
+    if (walking) {
+      const ride = standS.x + gaitHop;   // about how far from here the body will ride this frame (see below)
+      const give = smooth((enter.t - enter.tOut) / 0.5);  // (not at once: it steps out of a lean, a foot under the floor)
+      model.userData.rig.legs.forEach((lg, i) => {
+        const ft = feet[i], p = legPose[i], fresh = ft.fresh;
+        if (fresh) {
+          ft.yaw = ft.tyaw = Math.atan2(lg.ball.getWorldPosition(_v).x - lg.foot.bone.getWorldPosition(_v2).x, _v.z - _v2.z);
+          ft.x = ft.tx = _v.x; ft.z = ft.tz = _v.z; ft.fresh = false;
+        } else { hold(lg, ft, p); hold(lg, ft, p); }
+        const off = lg.ball.getWorldPosition(_v).y - lg.floor;
+        low = Math.min(low, off);        // the lower one carries the body
+        // No foot goes through the floor: the knee gives by what the ball would be under it (the leg, hip to
+        // ankle, that much shorter), and the foot is put in its place again.
+        if (!fresh && off + ride < 0) {
+          const d = lg.up.bone.getWorldPosition(_v).distanceTo(lg.foot.bone.getWorldPosition(_v2)), ts = 2 * lg.thigh * lg.shin;
+          const bend = (d) => Math.acos(clamp((d * d - lg.thigh ** 2 - lg.shin ** 2) / ts, -1, 1));
+          p.knee += give * (bend(d + off + ride) - bend(d));
+          hold(lg, ft, p); hold(lg, ft, p);
+        }
+      });
+    }
+    // (eased: the back leg, up on its toes, carries the body until the frame it leaves the floor. A body that
+    // drops to the other leg there and then, at these quick steps, shakes the whole figure. So a planted foot
+    // can be a little over the floor, or its knee a little more bent than its step asks.)
+    // At a run the hop between steps is the body's own: the legs set only where it rides at the bottom of it,
+    // with a foot under it. For the rest of the step that stays put, and the planted knee gives and pushes to suit.
+    if (!walking || gaitHop <= 0.1 * run * RUN_HOP) standT = walking ? -low - gaitHop : 0;
+    root.position.y += stepSpring(standS, standT, 3, 1, dt) + gaitHop;
     // the hair and the hood swing after everything else has moved (reduced motion: they stay put)
     if (model) stepJiggle(model.userData.jiggle, dt, debugJiggle?.amount ?? (reduceMotion ? 0 : 1), debugJiggle?.hold);
     placeAttachments();
     const lift = Math.max(0, y) / 0.35;                 // 0 on the ground .. 1 at the top of a hop
     blob.visible = !!model;
-    blob.position.x = root.position.x;
+    // the peek's grip: the knuckles are held on the stage's edge, so only the fingers show, lying over it
+    gripW = clamp(stepSpring(gripS, gripping ? 1 : 0, gripping ? 2.2 : 3, 1, dt), 0, 1);
+    if (model && gripW > 0.002) {
+      const a = model.userData.rig.right, knuckle = a.fingers.fingers[1].joints[0].bone, f = GRIP_AT.fingers;
+      const spot = (z) => _spot.set(edgeX(GRIP_AT.y, z) + GRIP_AT.x, GRIP_AT.y, z);   // the knuckles' place on the edge, that far forward
+      // from the wrist to the knuckles: a guess at first, then as the hand turned out to lie (the wrist only bends
+      // so far: see aimPalm), carried from frame to frame
+      const first = !_off.lengthSq();
+      if (first) _off.copy(f).multiplyScalar(GRIP_AT.palm);
+      // how far forward: as far in front of the body as the arm reaches, GRIP_AT.z at most (the edge is further out
+      // the further back: so twice). Eased, or the hand lunges as the edge comes within reach.
+      a.arm.bone.getWorldPosition(_shoulder);
+      let z = root.position.z + GRIP_AT.z;
+      for (let n = 0; n < 2; n++) {
+        const side = Math.hypot(spot(z).x - _off.x - _shoulder.x, _spot.y - _off.y - _shoulder.y);
+        z = Math.min(z, _shoulder.z + Math.sqrt(Math.max(0, (0.97 * a.len) ** 2 - side * side)) + _off.z);
+      }
+      gripZ = first ? z : lerp(gripZ, z, 1 - Math.exp(-dt * 8));
+      for (let n = 0; n < 2; n++) {
+        reachTo(a, armR, _wrist.copy(spot(gripZ)).sub(_off), gripW);
+        model.getWorldQuaternion(_q).invert();
+        a.hand.bone.quaternion.copy(a.hand.rest);
+        aimPalm(model, a, _gn.set(f.z, 0, -f.x).applyQuaternion(_q), gripW, 0, _gf.copy(f).applyQuaternion(_q)); // (the palm faces away from the visitor)
+        knuckle.getWorldPosition(_off).sub(a.hand.bone.getWorldPosition(_v));
+      }
+    } else _off.set(0, 0, 0);
+    blob.position.x = root.position.x; blob.position.z = root.position.z;
+    // the key light keeps its angle, and its shadow box stays on the chibi, wherever it walks
+    key.position.set(root.position.x + 2, 4, root.position.z + 4); key.target.position.set(root.position.x, 0, root.position.z);
     blob.scale.setScalar(1 - 0.35 * lift);
     blob.material.opacity = (1 - 0.5 * lift) * THREE.MathUtils.clamp(outS.x, 0, 1); // no shadow giving the peek away
 
@@ -1438,6 +1656,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         return out;
       },
       state: () => ({ t: now, mood, asleep, hopPhase, waveT, fiveT, spinT, enter: enter?.phase ?? null,
+        // the walk: its cycle's phase, the stride (rad), and which feet are on the floor ([left, right], as rig.legs)
+        gait: { ph: +gait.ph.toFixed(4), A: +gait.A.toFixed(4), planted: feet.map((ft) => gait.on && ft.down) },
+        grip: enter?.phase === "peek" && gripW > 0.98 ? _spot.toArray() : null,   // where the screen-right hand's knuckles are held, while it's on the stage's edge
         // where it's looking: the pointer (-1 .. 1), the head's pitch and yaw (rad), the eyes (-1 .. 1; + right, up)
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
         face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,

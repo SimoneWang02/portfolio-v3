@@ -23,6 +23,7 @@ export const HANDS = {
   open: { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0, spread: 0.4, opp: 0 },                        // waving, arms wide
   five: { thumb: -0.1, index: -0.04, middle: -0.04, ring: -0.04, pinky: -0.04, spread: 1, opp: -0.15 },   // flat out for a high five
   flat: { thumb: 0.15, index: 0.05, middle: 0.06, ring: 0.08, pinky: 0.12, spread: -0.9, opp: 0.15 },     // fingers together: hand on the chest
+  grip: { thumb: 0.3, index: 0.12, middle: 0.15, ring: 0.18, pinky: 0.22, spread: 0.15, opp: 0.35 },    // laid over the stage's edge, the tips hooked a little (the peek)
   chin: { thumb: 0.3, index: 0.6, middle: 0.72, ring: 0.82, pinky: 0.9, spread: -0.5, opp: 0.3 },         // a loose fist under the chin
   fist: { thumb: 0.8, index: 0.95, middle: 1, ring: 1, pinky: 1, spread: -0.6, opp: 0.7 },
   point: { thumb: 0.6, index: 0.05, middle: 0.95, ring: 1, pinky: 1, spread: -0.3, opp: 0.6 },
