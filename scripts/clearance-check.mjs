@@ -8,6 +8,7 @@ const LIMIT = 0.02;   // a joint may come this near the head's surface (world un
 const ACTS = [
   ["laptop (once the hand has left the chin)", "c.controls.think()", 0.85, 4.5, true],
   ["laptop put away for an answer", "c.controls.think(); c.step(3, 60, false); c.controls.startTalking(); c.controls.speakChunk('Here it is.'); c.controls.done()", 0, 1.5, true],
+  ["peek (the hand on the stage's edge, under the head)", "c.enter()", 0, 3, true],
   ["wave", "c.wave()", 0, 2.8, false],
   ["chin (thinking, before the laptop)", "c.setLaptop(false); c.controls.think()", 0, 3, false],
 ];
