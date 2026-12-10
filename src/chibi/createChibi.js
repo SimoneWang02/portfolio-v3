@@ -109,9 +109,11 @@ function rigLeg(model, side) {
 }
 
 // 3D name tag: a thick white pill with the name printed on the front and back (so it still reads
-// mid-spin). Sized to the text; the text is redrawn once the Fredoka web font has loaded.
-function makeNameTag(text, maxAnisotropy) {
-  const H = 0.28, D = 0.06, PAD = 0.14, TEXT_H = 0.15;    // world units
+// mid-spin). White on a near-white page, it would melt into it: a hairline runs round its edge and a faint halo
+// sits behind it, as on the page's cards. Sized to the text as the browser measures it right now (see makeNameTag).
+function buildNameTag(text, maxAnisotropy) {
+  const H = 0.25, D = 0.06, PAD = 0.11, TEXT_H = 0.172, BEVEL = 0.015;    // world units
+  const INK = 0x1e1b4b;  // --ink: the hairline and the halo
   const PX = 1024;  // canvas pixels per world unit: ~2x what a 2x-DPR desktop shows, so text stays crisp
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -119,18 +121,12 @@ function makeNameTag(text, maxAnisotropy) {
   ctx.font = font;
   const W = ctx.measureText(text).width / PX + PAD * 2;
   canvas.width = Math.ceil(W * PX); canvas.height = Math.ceil(H * PX);
+  ctx.font = font; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent2").trim();
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + TEXT_H * PX * 0.06);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
-  function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.font = font; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent2").trim();
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + TEXT_H * PX * 0.06);
-    tex.needsUpdate = true;
-  }
-  draw();
-  document.fonts?.load(font).then(draw, () => {});
 
   // rounded-rect (pill) outline, extruded for thickness
   const r = H / 2, w = W / 2 - r;
@@ -139,23 +135,64 @@ function makeNameTag(text, maxAnisotropy) {
   shape.absarc(w, 0, r, -Math.PI / 2, Math.PI / 2, false);
   shape.lineTo(-w, r);
   shape.absarc(-w, 0, r, Math.PI / 2, Math.PI * 1.5, false);
-  const pillGeo = new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 3, curveSegments: 24 });
+  const pillGeo = new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: true, bevelThickness: BEVEL, bevelSize: BEVEL, bevelSegments: 3, curveSegments: 24 });
   pillGeo.translate(0, 0, -D / 2);
   const pillMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 });
   const textGeo = new THREE.PlaneGeometry(W, H);
   const textMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false });
 
+  // The hairline: a slightly bigger pill of which only the inside of the far wall is drawn. It is drawn after the
+  // pill, so that all but its edge is hidden behind the pill, and before the name (renderOrder): the name's plane
+  // is a rectangle, clear at its corners but still in front there, and would hide the line round the pill's ends.
+  const RIM = 0.005;
+  const rimMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.1, side: THREE.BackSide, depthWrite: false });
+  const rim = new THREE.Mesh(pillGeo, rimMat);
+  rim.scale.set(1 + 2 * RIM / (W + 2 * BEVEL), 1 + 2 * RIM / (H + 2 * BEVEL), 1 + 2 * RIM / (D + 2 * BEVEL));
+  rim.renderOrder = -1;
+  // The halo: the pill's outline, blurred, on a plane right behind it (set further back or lower, it slides out to
+  // one side as the head turns). Only the outline's shadow lands on the canvas: the outline itself is drawn a
+  // canvas-width to the left.
+  const SPREAD = 0.1, HALO_PX = 256;
+  const haloCanvas = document.createElement("canvas");
+  haloCanvas.width = Math.ceil((W + 2 * SPREAD) * HALO_PX); haloCanvas.height = Math.ceil((H + 2 * SPREAD) * HALO_PX);
+  const g = haloCanvas.getContext("2d"), hr = H / 2 * HALO_PX, x0 = SPREAD * HALO_PX - haloCanvas.width, cy = haloCanvas.height / 2;
+  g.shadowColor = "#1e1b4b"; g.shadowBlur = SPREAD * HALO_PX * 0.6; g.shadowOffsetX = haloCanvas.width;
+  g.beginPath();
+  g.arc(x0 + hr, cy, hr, Math.PI / 2, Math.PI * 1.5);
+  g.arc(x0 + W * HALO_PX - hr, cy, hr, -Math.PI / 2, Math.PI / 2);
+  g.fill();
+  const haloTex = new THREE.CanvasTexture(haloCanvas), haloGeo = new THREE.PlaneGeometry(W + 2 * SPREAD, H + 2 * SPREAD);
+  const haloMat = new THREE.MeshBasicMaterial({ map: haloTex, transparent: true, opacity: 0.14, depthWrite: false });
+  const halo = new THREE.Mesh(haloGeo, haloMat);
+  halo.position.z = -D / 2 - BEVEL - 0.002;
+  halo.renderOrder = -2;
+
   const group = new THREE.Group();
-  group.add(new THREE.Mesh(pillGeo, pillMat));
+  group.add(new THREE.Mesh(pillGeo, pillMat), rim, halo);
   const front = new THREE.Mesh(textGeo, textMat);
-  front.position.z = D / 2 + 0.016;
+  front.position.z = D / 2 + BEVEL + 0.001;
   const back = new THREE.Mesh(textGeo, textMat);
   back.position.z = -front.position.z; back.rotation.y = Math.PI;
   group.add(front, back);
   return {
     group,
-    dispose() { pillGeo.dispose(); pillMat.dispose(); textGeo.dispose(); textMat.dispose(); tex.dispose(); },
+    dispose() { for (const x of [pillGeo, pillMat, textGeo, textMat, tex, rimMat, haloTex, haloGeo, haloMat]) x.dispose(); },
   };
+}
+
+// The name tag: built at once, and again when the Fredoka web font has loaded. Until then the browser measures and
+// draws the name in a fallback font, and a pill sized for that one leaves the real name too much or too little room.
+function makeNameTag(text, maxAnisotropy) {
+  const group = new THREE.Group();
+  let built = buildNameTag(text, maxAnisotropy), disposed = false;
+  group.add(built.group);
+  document.fonts?.load("700 1em Fredoka").then(() => {
+    if (disposed) return;
+    group.remove(built.group); built.dispose();
+    built = buildNameTag(text, maxAnisotropy);
+    group.add(built.group);
+  }, () => {});
+  return { group, dispose() { disposed = true; built.dispose(); } };
 }
 
 // Load + prepare the model once; navigating away and back to the landing page reuses it.
@@ -647,7 +684,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   // then falls out of the lean into a walk to the middle, turns to face them (head first) and greets
   // phases: "peek" -> "walk" -> "turn"
   let enter = null;                       // { t, phase, x0, x, v, a } while entering
-  const tagS = spring(1);                 // name tag size: hidden while peeking, pops up on stepping out
+  const tagS = spring(1);                 // name tag size: hidden through the entrance, pops up as it stops in the middle
+  const outS = spring(1);                 // out from behind the edge (0 while peeking): how strong the floor shadow is
   const gait = { ph: 0, A: 0 };           // walk cycle phase (cycles) and stride amplitude (hip swing, rad)
   const legPose = [{ hip: 0, knee: 0, toes: 0 }, { hip: 0, knee: 0, toes: 0 }]; // this frame's, per rig.legs
   const upperLean = spring();             // upper body pitch, lagging behind speed changes (overlapping action)
@@ -657,7 +695,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // the screen's left edge, allowing for the view being shifted right (shiftPx)
     const x0 = -halfW * (1 + 2 * shiftPx / width) - 0.55; // just far enough out that the big head is hidden
     enter = { t: 0, phase: "peek", x0, x: x0, v: 0, a: 0 };
-    tagS.x = 0; gait.A = 0;
+    tagS.x = outS.x = 0; gait.A = 0;
   }
   function endEntrance() { enter = null; root.position.x = 0; gait.A = 0; }
 
@@ -935,7 +973,8 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       }
       if (enter) root.position.x = e.x;
     }
-    stepSpring(tagS, enter && (enter.phase === "peek" || enter.t - enter.tOut < 0.35) ? 0 : 1, 3, 0.45, dt); // pops up once it's upright
+    stepSpring(outS, enter && (enter.phase === "peek" || enter.t - enter.tOut < 0.35) ? 0 : 1, 3, 0.45, dt); // once it's upright
+    stepSpring(tagS, enter && (enter.phase === "peek" || enter.phase === "walk") ? 0 : 1, 3, 0.45, dt);
     // body lean into the walk, and the upper body lagging speed changes (pitching forward as it brakes)
     stepSpring(bodyPitch, enter?.phase === "walk" ? 0.07 * enter.v / WALK_V : 0, 1.6, 0.8, dt);
     stepSpring(upperLean, enter?.phase === "walk" ? -0.06 * enter.a / WALK_ACC : 0, 2.2, 0.4, dt);
@@ -1268,7 +1307,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     blob.visible = !!model;
     blob.position.x = root.position.x;
     blob.scale.setScalar(1 - 0.35 * lift);
-    blob.material.opacity = (1 - 0.5 * lift) * THREE.MathUtils.clamp(tagS.x, 0, 1); // no shadow giving the peek away
+    blob.material.opacity = (1 - 0.5 * lift) * THREE.MathUtils.clamp(outS.x, 0, 1); // no shadow giving the peek away
 
     // keep framing nice on narrow screens; closer in when mini
     miniK = lerp(miniK, miniT, 1 - Math.exp(-dt * 6));
@@ -1369,7 +1408,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       step: (sec, fps = 60, show = true) => { for (let i = Math.round(sec * fps); i > 0; i--) update(1 / fps); if (show) draw(); return now; },
       seed: (n) => { rand = mulberry32(n); },
       auto: (on) => { auto = on; if (!on) { blinkT = -1; fidget = null; } },
-      skipEntrance: () => { if (enter) endEntrance(); tagS.x = 1; tagS.v = 0; bodyYaw.x = bodyYaw.v = 0; },
+      skipEntrance: () => { if (enter) endEntrance(); tagS.x = outS.x = 1; tagS.v = outS.v = 0; bodyYaw.x = bodyYaw.v = 0; },
       setPointer: (x, y) => { pointer.set(x, y); },
       // hold a shoulder ("left" / "right" on screen) at { lift, push }, whatever the chibi is doing; null lets go
       setShoulder: (side, v) => { debugShoulder = { ...debugShoulder, [side]: v }; },
