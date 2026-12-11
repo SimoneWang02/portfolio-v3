@@ -98,15 +98,15 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 @keyframes pulse { to { transform: scale(2.8); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pulse::after { animation: none; } }
 
-/* bottom-left corner of Home: the Spotify card, and my GitHub contribution graph under it, the same width.
+/* bottom-left corner of Home: the Spotify card, and my GitHub contribution graph under it, the same size.
    Outside .hero and above the chibi canvas so the cards can be clicked. As wide as the room left of the chibi
-   (he stands in the middle, and is as big as the window is tall), up to the size of the graph on GitHub. */
+   (he stands in the middle, and is as big as the window is tall), up to 480px, where the graph fills its card. */
 .corner {
   position: fixed; z-index: 2; left: clamp(16px, 3vw, 32px); bottom: clamp(16px, 3vw, 32px);
-  display: flex; flex-direction: column; gap: 12px; width: clamp(360px, 50vw - 20dvh - 44px, 720px);
+  display: flex; flex-direction: column; gap: 12px; width: clamp(360px, 50vw - 20dvh - 44px, 480px);
 }
 .now-playing, .contrib {
-  position: relative; display: flex; padding: 12px 14px; overflow: hidden;
+  position: relative; display: flex; height: 112px; padding: 12px 14px; overflow: hidden;
   color: var(--ink); text-decoration: none;
   background: var(--card); backdrop-filter: blur(10px); border-radius: 14px;
   box-shadow: 0 0 0 1px rgba(30,27,75,.08), var(--shadow);
@@ -114,7 +114,7 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 }
 @media (hover: hover) { :is(.now-playing, .contrib):hover { transform: translateY(-2px); } }
 @keyframes np-in { from { opacity: 0; transform: translateY(8px); } }
-.now-playing { align-items: center; gap: 14px; height: 112px; }
+.now-playing { align-items: center; gap: 14px; }
 .np-art { flex: none; width: 88px; height: 88px; border-radius: 10px; object-fit: cover; background: #e5e7eb; }
 .np-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.25; }
 .np-label { display: flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--muted); white-space: nowrap; }
@@ -136,28 +136,22 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 @keyframes eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .now-playing, .contrib, .eq span { animation: none; transition: none; } }
 
-/* GitHub contributions, drawn like the graph on a GitHub profile: a column per week (Sunday on top), the months
-   above, Mon/Wed/Fri at the side, GitHub's greens. The squares grow and shrink with the card. */
-.contrib { flex-direction: column; gap: 8px; container-type: inline-size; }
+/* GitHub contributions: the squares of the graph on a GitHub profile, a column per week (Sunday on top), in
+   GitHub's greens. The squares grow and shrink with the card. */
+.contrib { flex-direction: column; justify-content: space-between; container-type: inline-size; }
 .contrib-head { display: flex; align-items: center; gap: 7px; font-size: .9rem; }
 .contrib-head svg { flex: none; width: 15px; height: 15px; }
-.contrib-grid { display: grid; gap: max(1.5px, .42cqw); font-size: .65rem; color: var(--muted); }
-.contrib b { font-weight: 400; }
-.contrib .month { grid-row: 1; width: 0; line-height: 1.3; white-space: nowrap; } /* width 0: a name never widens its week */
-.contrib .weekday { grid-column: 1; height: 0; align-self: center; padding-right: 5px; line-height: 0; }
-.contrib i {
+.contrib-grid { display: grid; gap: max(1px, .4cqw); }
+.contrib-grid i {
   aspect-ratio: 1; border-radius: 2px; background: #ebedf0;
   outline: 1px solid rgba(27,31,35,.06); outline-offset: -1px;
 }
-.contrib [data-level="1"] { background: #9be9a8; }
-.contrib [data-level="2"] { background: #40c463; }
-.contrib [data-level="3"] { background: #30a14e; }
-.contrib [data-level="4"] { background: #216e39; }
-.contrib-legend { display: flex; align-items: center; justify-content: flex-end; gap: 3px; font-size: .65rem; color: var(--muted); }
-.contrib-legend i { width: 10px; }
-.contrib-legend i:first-child { margin-left: 2px; } .contrib-legend i:last-child { margin-right: 2px; }
+.contrib-grid [data-level="1"] { background: #9be9a8; }
+.contrib-grid [data-level="2"] { background: #40c463; }
+.contrib-grid [data-level="3"] { background: #30a14e; }
+.contrib-grid [data-level="4"] { background: #216e39; }
 /* a window too short for both cards under the intro: the graph gives way */
-@media (max-height: 699px) { .contrib { display: none; } }
+@media (max-height: 639px) { .contrib { display: none; } }
 
 /* the part of the full-bleed stage the chibi is framed into (read by createChibi.js); registered so
    calc()s with dvh compute to plain px */
