@@ -198,17 +198,27 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 }
 @media (prefers-reduced-motion: reduce) { .hi5-spark, .hi5-ring { display: none; } }
 
-/* sleeping z's, placed beside the chibi's head from JS */
-.zzz { position: absolute; width: 0; height: 0; font-size: 1rem; pointer-events: none; opacity: 0; transition: opacity .6s; }
-.zzz.on { opacity: 1; }
-.zzz span {
+/* sleeping z's, placed beside the chibi's head from JS; and in their place while it listens to music (headphones
+   on, nothing else to do), notes */
+.zzz, .notes { position: absolute; width: 0; height: 0; font-size: 1rem; pointer-events: none; opacity: 0; transition: opacity .6s; }
+.zzz.on, .notes.on { opacity: 1; }
+.zzz span, .notes span {
   position: absolute; left: 0; bottom: 0; font-weight: 700; font-size: 1.1em; color: var(--accent2);
   text-shadow: 0 1px 0 #fff, 0 0 6px #fff; opacity: 0;
   animation: zzz 3s ease-out infinite;
 }
-.zzz span:nth-child(2) { animation-delay: 1s; font-size: 1.35em; }
+.zzz span:nth-child(2), .notes span:nth-child(2) { animation-delay: 1s; font-size: 1.35em; }
 .zzz span:nth-child(3) { animation-delay: 2s; font-size: 1.6em; }
-.stage.mini .zzz { font-size: .7rem; }
+.notes span:nth-child(3) { animation-delay: 2s; }
+.stage.mini .zzz, .stage.mini .notes { font-size: .7rem; }
+/* (they sway on the way up; drawn as text, where a phone would make them emoji) */
+.notes span { font-weight: 400; font-variant-emoji: text; animation-name: notes; }
+@keyframes notes {
+  0% { transform: translate(0, 0) rotate(-8deg); opacity: 0 }
+  20% { opacity: 1 }
+  55% { transform: translate(24px, -28px) rotate(10deg) }
+  100% { transform: translate(32px, -58px) rotate(-6deg); opacity: 0 }  /* (out past the name tag's corner) */
+}
 @keyframes zzz {
   0% { transform: translate(0, 0) rotate(-10deg); opacity: 0 }
   20% { opacity: 1 }
@@ -245,10 +255,11 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
   100% { transform: translateY(-12px) scale(1) rotate(8deg); opacity: 0 }
 }
 @media (prefers-reduced-motion: reduce) {
-  .zzz span { animation: none; opacity: 1; }
+  .zzz span, .notes span { animation: none; opacity: 1; }
   .thoughts { transition: opacity .2s; transform: none; } .thoughts i { animation: none; opacity: .8; }
   .aha { animation: none; }
-  .zzz span:nth-child(2) { transform: translate(14px, -24px); } .zzz span:nth-child(3) { transform: translate(30px, -52px); }
+  .zzz span:nth-child(2), .notes span:nth-child(2) { transform: translate(14px, -24px); }
+  .zzz span:nth-child(3), .notes span:nth-child(3) { transform: translate(30px, -52px); }
 }
 
 .dots span { display: inline-block; animation: blink 1.2s infinite; font-weight: 700; }
