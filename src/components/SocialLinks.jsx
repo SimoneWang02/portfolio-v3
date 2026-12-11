@@ -7,7 +7,7 @@ const ICONS = [
   { key: "github", label: "GitHub", d: GITHUB },
   { key: "handshake", label: "Handshake", d: "M20.728 0 16.49 24h-4.583l1.87-10.532-4.743 3.893L7.856 24H3.272L7.51 0h4.582L9.806 13.012l4.729-3.862L16.145 0h4.583z" },
   { key: "email", label: "Email simone.wang2002@gmail.com", d: "M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z" },
-  { key: "cv", label: "Résumé (PDF)", text: "CV" },
+  { key: "cv", label: "CV, résumé (PDF)", text: "CV" }, // starts with what is shown, for "click CV" by voice
 ];
 
 // Rounded-square profile links pinned top-right on every page.

@@ -20,7 +20,7 @@ export default function ChibiStage({ controlsRef, mini, headset }) {
         onError: setError,
       });
       chibi.current = controlsRef.current = c;
-    }, (err) => {
+    }).catch((err) => { // also when createChibi itself throws: no WebGL on this device
       console.error(err);
       if (!cancelled) setError("Couldn't load the chibi");
     });
@@ -36,7 +36,7 @@ export default function ChibiStage({ controlsRef, mini, headset }) {
   useEffect(() => { headsetNow.current = headset; chibi.current?.setHeadset(headset); }, [headset]);
 
   return (
-    <div className={`stage${mini ? " mini" : ""}`} ref={stage}>
+    <div className={`stage${mini ? " mini" : ""}`} ref={stage} aria-hidden="true">{/* decoration: its z z Z and ♪ are not for reading out */}
       {/* nothing while the model loads: the chibi makes its own entrance, peeking in from the side */}
       {error && <div className="loading">{error}</div>}
     </div>

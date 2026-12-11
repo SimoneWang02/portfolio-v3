@@ -59,7 +59,7 @@ export default function Projects() {
   const root = useReveal();
   return (
     <main className="page projects" ref={root}>
-      <h1 className="sr-only">Projects</h1>
+      <h1 className="sr-only" tabIndex={-1}>Projects</h1>
       <div className="pj-grid">
         {PROJECTS.map((p) => <ProjectCard key={p.name} p={p} />)}
       </div>

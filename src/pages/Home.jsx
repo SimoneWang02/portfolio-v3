@@ -43,7 +43,7 @@ const FACTS = [
 ];
 
 // the "open to internships" badge hides itself from this date on
-const STATUS_UNTIL = new Date(2028, 8, 1); // 1 Sep 2028
+const STATUS_UNTIL = new Date(2027, 8, 1); // 1 Sep 2027, when the summer it names is over
 
 // The chibi and chat dock are rendered by App (they persist across pages); Home adds the intro behind them.
 export default function Home({ track }) {
@@ -58,7 +58,7 @@ export default function Home({ track }) {
   return (
     <main className="home">
       <header className="hero">
-        <h1 className="sr-only">Simone Wang</h1>
+        <h1 className="sr-only" tabIndex={-1}>Simone Wang</h1>
         <div className="blurb" ref={blurb}>
           <ul>
             {FACTS.map(({ icon, long, short }) => (

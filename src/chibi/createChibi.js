@@ -637,10 +637,11 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
     if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
     else if (miniT || reduceMotion) greet(); // (reduced motion: no walking in. It's there already, and waves)
     else startEntrance();
-  }, (err) => {
+  }).catch((err) => { // a failed download, or a model this code can't set up
     if (disposed) return;
     console.error(err);
-    onError?.(`Couldn't load ${modelUrl()}`);
+    paused = true; // nothing to draw
+    onError?.("Couldn't load the chibi");
   });
 
   // ---------- animation state ----------
@@ -866,7 +867,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
     const t = now;
     lastActive = t;
     nextFidget = Math.max(nextFidget, t + 4);
-    if (asleep) { asleep = false; hop(0.5); nudge(-1.2); express("surprised", 0.7); }
+    if (asleep) { asleep = false; if (!reduceMotion) hop(0.5); nudge(-1.2); express("surprised", 0.7); }
   }
   function nudge(amount = 1) { nodVel += 3.5 * amount; }
 
@@ -951,6 +952,11 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
   // within the tap, so a forwarded link opening a new tab isn't blocked as a popup
   function onChibi(px) {
     drawPick(px);
+    // a hover check still waiting on the GPU leaves its buffer bound, which makes this read fail and keep the
+    // last click's answer (three binds its buffer again when it goes on)
+    const gl = renderer.getContext();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    pickPx[3] = 0;
     renderer.readRenderTargetPixels(pickTarget, 0, 0, 1, 1, pickPx);
     return pickPx[3] > 0;
   }
@@ -1022,6 +1028,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
     now += step;
     const dt = Math.min(step, 0.05);
     const t = now;
+    lastActive += step - dt; // time in a hidden tab isn't time idle: it doesn't fall asleep the moment the visitor is back
 
     // thinking or talking counts as activity: no fidgeting or dozing off straight after an answer
     if (mood !== "idle") { lastActive = t; nextFidget = Math.max(nextFidget, t + 5); }
@@ -1042,7 +1049,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
 
     // the laptop: out once a question has been pondered for a moment, away as the answer starts
     // (not while it is still walking in: a question asked that early gets the laptop once it stands in its place)
-    const working = debugLaptop ?? (mood === "thinking" && !enter && t - thinkStart > LAPTOP_AFTER);
+    const working = debugLaptop ?? (mood === "thinking" && !!model && !enter && t - thinkStart > LAPTOP_AFTER);
     stepSpring(laptopS, working ? 1 : 0, working ? 4 : 7, working ? 0.5 : 1, dt);
     workT = working ? workT + dt : 0;
     // (it is also drawn for the first few frames, at no size: its shaders are compiled with the rest, not
@@ -1248,7 +1255,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
       nextPonder = t + 1.6 + rand() * 1.4;
     }
     if (tapT >= 0) { tapT += dt; if (tapT > 0.7 || mood !== "thinking") tapT = -1; }
-    thoughts.classList.toggle("on", mood === "thinking");
+    thoughts.classList.toggle("on", mood === "thinking" && !!model); // (nothing to hang it on before the model is in)
 
     // talking nod spring
     nodVel += (-nod * 60 - nodVel * 9) * dt;
@@ -1790,7 +1797,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
     // first streamed chunk arrived: "aha!"
     startTalking() {
       wake();
-      if (mood === "thinking") {
+      if (mood === "thinking" && model) {
         aha?.remove();
         express("surprised", 0.5);
         aha = document.createElement("div");
@@ -1801,7 +1808,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
       }
       mood = "talking"; talkDone = false; talkEnd = 0;
       gesture = GESTURES.rest; nextGesture = 0; newPhrase(0.6);
-      hop(0.35);
+      if (!reduceMotion) hop(0.35);
     },
     // `chunk` is the part of the answer that just arrived
     speakChunk(chunk) {
