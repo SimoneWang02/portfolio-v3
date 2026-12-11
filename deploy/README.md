@@ -51,6 +51,8 @@ One small VPS runs everything:
    APP_DEBUG=false
    APP_URL=https://example.com
    SESSION_SECURE_COOKIE=true
+   LOG_STACK=daily
+   LOG_LEVEL=warning
    DEEPSEEK_API_KEY=...
    IP_HASH_SALT=<random, e.g. openssl rand -hex 16>
    ADMIN_EMAIL=simone.wang2002@gmail.com
@@ -62,6 +64,8 @@ One small VPS runs everything:
    php artisan key:generate
    # PHP-FPM (www-data) writes the logs, cache and the SQLite file plus its -wal/-shm siblings
    chgrp -R www-data storage bootstrap/cache database && chmod -R g+w storage bootstrap/cache database
+   # new files keep the www-data group whoever makes them (a deploy, the nightly backup), so PHP can always write them
+   find storage bootstrap/cache database -type d -exec chmod g+s {} +
    ../deploy/deploy.sh
    php artisan make:filament-user    # same email as ADMIN_EMAIL
    ```
@@ -89,13 +93,18 @@ One small VPS runs everything:
 ssh deploy@example.com /var/www/portfolio/deploy/deploy.sh
 ```
 
+`deploy.sh` copies the database to `/var/backups/portfolio/db-predeploy-<date>-<time>.sqlite` before it runs the migrations, and prints the commit it started from.
+
+**Rolling back.** Revert the bad commit on `main` and deploy again. If that deploy ran a migration, put the copy from before it back first: `cp /var/backups/portfolio/db-predeploy-<date>-<time>.sqlite backend/database/database.sqlite` (chats since then are lost).
+
 `deploy.sh` doesn't touch nginx. When `deploy/nginx.conf` changes, copy the changed lines into `/etc/nginx/sites-available/portfolio` by hand (certbot has edited that file, so don't overwrite it), then as root `nginx -t && systemctl reload nginx`.
 
 ## Checks
 
 - `curl -N https://example.com/api/chat -H 'Content-Type: application/json' -d '{"conversationId":"<uuid>","message":"hi"}'` should print the reply gradually, not all at the end.
 - `/`, `/experience` and `/admin` all load. `/admin` asks you to log in, then for a code from an authenticator app (the first login walks you through setting one up; keep the recovery codes somewhere safe).
-- `curl -sI https://example.com/` shows `X-Frame-Options: DENY` and no nginx version in `Server`.
+- `curl -sI https://example.com/` shows `X-Frame-Options: DENY`, `Strict-Transport-Security` and no nginx version in `Server`.
+- `curl -sI -H 'Accept-Encoding: gzip' 'https://example.com/chibi-rigged.glb'` shows `content-encoding: gzip` and `cache-control: public, immutable`.
 - After the first night, `ls /var/backups/portfolio` shows a `db-YYYY-MM-DD.sqlite` file.
 
 ## Cloudflare (optional, faster for US visitors)
