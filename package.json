@@ -8,11 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "optimize-model": "node scripts/build-model.mjs",
+    "headset": "node scripts/headset.mjs",
     "shots": "node scripts/shots.mjs",
     "clip-proof": "node scripts/clip-proof.mjs",
     "clearance-check": "node scripts/clearance-check.mjs",
     "motion-check": "node scripts/motion-check.mjs",
-    "pacer-check": "node scripts/pacer-check.mjs"
+    "pacer-check": "node scripts/pacer-check.mjs",
+    "headset-check": "node scripts/headset-check.mjs"
   },
   "dependencies": {
     "react": "^19.3.0",

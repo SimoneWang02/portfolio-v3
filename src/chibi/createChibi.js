@@ -22,6 +22,7 @@ import { NAME } from "../content.js";
 // these in), so that no cache can hand an old model to this code.
 const MODEL_URL = __CHIBI_MODEL_URL__; // Tripo mesh + Mixamo rig + face parts, webp textures + meshopt (1.8 MB)
 const LITE_URL = __CHIBI_LITE_URL__; // the same with about a third of the triangles (scripts/lite-model.mjs)
+const HEADSET_URL = __CHIBI_HEADSET_URL__; // the headphones (scripts/headset.mjs), for either model
 // Touch screens (phones, tablets) get the lighter model: less to download, and less for a small GPU to skin
 // and morph every frame. index.html preloads by the same test. ?model=lite or ?model=full in the address
 // picks one by hand.
@@ -63,6 +64,14 @@ const CRADLE = { out: -0.05, fwd: 0.3, bend: 1.3, twist: -1.25, push: 0.5, hand:
 const TYPING = { out: 0.05, fwd: 0.42, bend: 1.5, curl: -0.35, twist: 1.1, push: 0.5 };
 // where the middle of the keyboard sits from the carrying hand's wrist, in the body's frame
 const LAPTOP_AT = new THREE.Vector3(0.2, 0.05, 0.17);
+
+// --- the headphones (loadHeadset): on while a song is playing. They appear over the head, where the name tag is
+// (it ducks out of their way first), and come down onto it ---
+// (lengths in the model's own units, as they are built in: the chibi is 0.98 tall there)
+const HEADSET_LIFT = 0.42;    // how far above the head they appear: clear of the hair
+const HEADSET_IN = 0.15;      // they have grown to full size by this far through the way down
+const HEADSET_OPEN = 0.42;    // on the way down they are pulled this much wider, to pass the hair, and close onto the ears
+const TAG_LIFT = 0.05;        // the name tag sits just over the hair: this much higher while they are on
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -241,6 +250,11 @@ function loadModel() {
       model.userData.brows = rigBrows(model);   // the eyebrows (expressions.js)
       const arms = [rigArm(model, "Left"), rigArm(model, "Right")];
       const legs = [rigLeg(model, "Left"), rigLeg(model, "Right")];
+      // what is worn on the head (the headphones) goes in here: it lies in the model's own space while the head is
+      // at rest, and the head carries it from then on
+      const headMount = new THREE.Group();
+      model.add(headMount);
+      model.getObjectByName("mixamorigHead").attach(headMount);
       model.userData.rig = {
         hips: rigBone(model, "mixamorigHips"),
         spines: [rigBone(model, "mixamorigSpine"), rigBone(model, "mixamorigSpine1")],
@@ -249,6 +263,7 @@ function loadModel() {
         spine: rigBone(model, "mixamorigSpine2"),
         legs, // walked on during the entrance
         legLen: legs[0].thigh + legs[0].shin,
+        headMount,
         // head's rest pose in the model's parent space (the model isn't parented yet), for the name tag
         headRest: {
           pos: model.getObjectByName("mixamorigHead").getWorldPosition(new THREE.Vector3()),
@@ -267,6 +282,27 @@ function loadModel() {
     });
   });
   return modelPromise;
+}
+
+// The headphones: fetched the first time a song is playing, and kept on the model after that (model.userData.headset).
+// They are modelled in the chibi's own space, where they sit on its head at rest (scripts/blender/headset.py). Here they
+// hang in a group at their own middle, to be lifted off and pulled wider about it (see placeAttachments).
+let headsetPromise = null;
+function loadHeadset(model) {
+  headsetPromise ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(HEADSET_URL).then((gltf) => {
+    const group = new THREE.Group(), middle = new THREE.Box3().setFromObject(gltf.scene).getCenter(new THREE.Vector3());
+    gltf.scene.position.copy(middle).negate();
+    gltf.scene.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    group.add(gltf.scene);
+    group.position.copy(middle);
+    group.visible = false;
+    model.userData.rig.headMount.add(group);
+    model.userData.headset = { group, middle };
+  }).catch((err) => {
+    console.error(err);
+    headsetPromise = null; // (bare-headed for now: the next song tries again)
+  });
+  return headsetPromise;
 }
 
 // scratch objects for posing
@@ -485,10 +521,11 @@ function mulberry32(seed) {
 /**
  * Mounts the chibi into `container` (which must be position: relative/absolute/fixed).
  * `mini`: start in the small companion framing (see setMini).
+ * `headset`: start with the headphones on (see setHeadset).
  * `lab`: dev only (chibi-lab.html): no entrance, and time stands still until window.__chibi.step() moves it.
  * Returns controls for the chat to drive, plus dispose().
  */
-export function createChibi(container, { mini = false, lab = false, onProgress, onLoaded, onError } = {}) {
+export function createChibi(container, { mini = false, headset = false, lab = false, onProgress, onLoaded, onError } = {}) {
   let disposed = false;
   let width = container.clientWidth || 1, height = container.clientHeight || 1;
   let rand = Math.random; // seeded in the lab
@@ -590,6 +627,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     body.add(model);
     laptop = makeLaptop(aniso);
     body.add(laptop.group);
+    if (headsetOn) loadHeadset(model);
     onLoaded?.();
     if (lab) tagS.x = 1;      // the lab starts standing in the middle; scripts trigger everything else
     else if (miniT || reduceMotion) greet(); // (reduced motion: no walking in. It's there already, and waves)
@@ -696,6 +734,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
   // the laptop: made with the model, shown while working (see update)
   let laptop = null, thinkStart = 0, workSide = 1, debugLaptop = null;
   const laptopS = spring(0);
+  // the headphones: whether a song is playing, and how far on they are (0: away, 1: on the ears)
+  let headsetOn = headset, headsetFlying = false;
+  const headsetS = spring(0);
   let workT = 0;                   // seconds at the laptop
   let laptopWarm = 3;
   let lean = 0;                    // forward lean into the slap
@@ -996,6 +1037,12 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     // (it is also drawn for the first few frames, at no size: its shaders are compiled with the rest, not
     // when it first comes out)
     if (laptop) laptop.group.visible = laptopS.x > 0.02 || laptopWarm-- > 0;
+    // the headphones: they are on already if a song was playing as it walked in (and with reduced motion they don't
+    // fly). They pass where the name tag is, so they only move once it has ducked away (see tagS below).
+    const wearing = headsetOn && model?.userData.headset ? 1 : 0;
+    if (enter || reduceMotion) { headsetS.x = wearing; headsetS.v = 0; }
+    headsetFlying = Math.abs(headsetS.x - wearing) > 0.02;
+    if (!headsetFlying || tagS.x < 0.3) stepSpring(headsetS, wearing, 1.3, 0.9, dt);
 
     // breathing: a bob and a gentle stretch on the same cycle (the body stretches just ahead of rising)
     breathPh += dt * lerp(2.2, 1.3, sleepK);
@@ -1087,7 +1134,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       if (enter) { root.position.x = e.x; root.position.z = e.z; }
     }
     stepSpring(outS, enter && (enter.phase === "peek" || enter.t - enter.tOut < 0.35) ? 0 : 1, 3, 0.45, dt); // once it's upright
-    stepSpring(tagS, enter && (enter.phase === "peek" || enter.phase === "walk") ? 0 : 1, 3, 0.45, dt);
+    stepSpring(tagS, headsetFlying || (enter && (enter.phase === "peek" || enter.phase === "walk")) ? 0 : 1, 3, 0.45, dt);
     const walkV = enter?.phase === "walk" ? enter.v : 0;
     const run = THREE.MathUtils.smoothstep(walkV, WALK_V, 0.9 * RUN_V);   // how much of a run it is: 0 a walk, 1 a run
     // body lean into the walk (more at a run), and the upper body lagging speed changes (pitching forward as it brakes)
@@ -1548,7 +1595,9 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     const { headRest } = model.userData.rig, headBone = model.userData.rig.head.bone;
     headBone.getWorldQuaternion(_q).multiply(_q2.copy(headRest.q).invert());
     tag.group.quaternion.copy(_q);
-    tag.group.position.set(0, TAG_Y, 0).sub(headRest.pos).applyQuaternion(_q).add(headBone.getWorldPosition(_v));
+    // (the headphones' band comes up to where the tag is: it stays above them)
+    const worn = clamp(headsetS.x, 0, 1);
+    tag.group.position.set(0, TAG_Y + TAG_LIFT * worn, 0).sub(headRest.pos).applyQuaternion(_q).add(headBone.getWorldPosition(_v));
     const tagScale = Math.max(0, 1 - miniK * 1.6) * Math.max(0, tagS.x); // gone well before the box is done shrinking
     tag.group.scale.setScalar(tagScale);
     tag.group.visible = tagScale > 0.01 && !debugView?.noTag;
@@ -1559,6 +1608,15 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
       laptop.group.position.copy(_v).add(LAPTOP_AT);
       laptop.group.rotation.set(0, Math.PI, 0);
       laptop.group.scale.setScalar(Math.max(laptopS.x, 0.001));
+    }
+    // the headphones: they pop up over the head, and come down onto it pulled wide open (widest most of the way
+    // down, where the cups pass the hair), closing onto the ears at the end
+    const hs = model.userData.headset;
+    if (hs) {
+      const size = THREE.MathUtils.smoothstep(worn, 0, HEADSET_IN);
+      hs.group.visible = size > 0.01;
+      hs.group.scale.set(size * (1 + HEADSET_OPEN * Math.sin(Math.PI * Math.sqrt(1 - worn))), size, size);
+      hs.group.position.copy(hs.middle).y += HEADSET_LIFT * (1 - worn);
     }
     // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes
     if (asleep || mood === "thinking" || aha) {
@@ -1663,7 +1721,7 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
         face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,
         // the expression the face is easing toward, and the brows now (rad): [left, right] lift and tilt
-        laptop: +laptopS.x.toFixed(3),
+        laptop: +laptopS.x.toFixed(3), headset: +headsetS.x.toFixed(3), tag: +tagS.x.toFixed(3),
         expression, brows: { lift: look.lift.map((s) => +s.x.toFixed(3)), tilt: look.tilt.map((s) => +s.x.toFixed(3)) },
         // each bouncing part's swing from rest (rad): [side, up]
         jiggle: model && Object.fromEntries(model.userData.jiggle.map((s) => [s.def.name, s.swing.map((v) => +v.toFixed(4))])) }),
@@ -1735,6 +1793,11 @@ export function createChibi(container, { mini = false, lab = false, onProgress, 
     done() {
       talkDone = true;
       if (mood === "thinking") mood = "idle";
+    },
+    // a song started or stopped playing: headphones on or off (the promise settles once they are there to be worn)
+    setHeadset(on) {
+      headsetOn = on;
+      return on && model ? loadHeadset(model) : undefined;
     },
     // switch between the full-size stage and the small companion
     setMini(on) {
