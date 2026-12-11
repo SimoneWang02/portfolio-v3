@@ -72,6 +72,11 @@ const HEADSET_LIFT = 0.42;    // how far above the head they appear: clear of th
 const HEADSET_IN = 0.15;      // they have grown to full size by this far through the way down
 const HEADSET_OPEN = 0.42;    // on the way down they are pulled this much wider, to pass the hair, and close onto the ears
 const TAG_LIFT = 0.05;        // the name tag sits just over the hair: this much higher while they are on
+// listening: with them on and nothing else to do, it nods along, and notes drift up beside the head
+const GROOVE_BPM = 100;       // shortcut: a fixed beat, as the now-playing API gives no tempo; follow the song's if it ever does
+const GROOVE_NOD = 0.07;      // the head dips this far on each beat (rad)
+const GROOVE_SWAY = 0.03;     // and rolls this far to each side, over two beats (rad)
+const GROOVE_DIP = 0.006;     // the body sinks this far with the head
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 
@@ -711,6 +716,10 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
   zzz.className = "zzz";
   zzz.innerHTML = "<span>z</span><span>z</span><span>Z</span>";
   container.appendChild(zzz);
+  const notes = document.createElement("div"); // music notes, in the z's place while it listens (see update)
+  notes.className = "notes";
+  notes.innerHTML = "<span>\u266a</span><span>\u266b</span><span>\u266a</span>";
+  container.appendChild(notes);
   const thoughts = document.createElement("div");
   thoughts.className = "thoughts";
   thoughts.innerHTML = "<i></i><i></i><i></i>";
@@ -737,6 +746,8 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
   // the headphones: whether a song is playing, and how far on they are (0: away, 1: on the ears)
   let headsetOn = headset, headsetFlying = false;
   const headsetS = spring(0);
+  // listening (GROOVE_*): whether it is, how far into nodding along (0 .. 1), and the head's dip and roll from it (rad)
+  let listening = false, grooveK = 0, grooveNod = 0, grooveRoll = 0;
   let workT = 0;                   // seconds at the laptop
   let laptopWarm = 3;
   let lean = 0;                    // forward lean into the slap
@@ -1043,11 +1054,17 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
     if (enter || reduceMotion) { headsetS.x = wearing; headsetS.v = 0; }
     headsetFlying = Math.abs(headsetS.x - wearing) > 0.02;
     if (!headsetFlying || tagS.x < 0.3) stepSpring(headsetS, wearing, 1.3, 0.9, dt);
+    // listening: once they are on, and while there is nothing else to do. A quick dip on each beat, easing back up
+    listening = wearing === 1 && headsetS.x > 0.95 && mood === "idle" && !asleep && !enter;
+    notes.classList.toggle("on", listening);
+    grooveK = lerp(grooveK, listening && !reduceMotion ? 1 : 0, 1 - Math.exp(-dt * 3));
+    const groovePh = t * GROOVE_BPM / 60 * 2 * Math.PI, beat = grooveK * (0.5 + 0.5 * Math.sin(groovePh)) ** 2;
+    grooveNod = GROOVE_NOD * beat; grooveRoll = GROOVE_SWAY * grooveK * Math.sin(groovePh / 2);
 
     // breathing: a bob and a gentle stretch on the same cycle (the body stretches just ahead of rising)
     breathPh += dt * lerp(2.2, 1.3, sleepK);
     const breath = Math.sin(breathPh);
-    let y = Math.sin(breathPh - 0.7) * 0.018 * (1 - sleepK);
+    let y = Math.sin(breathPh - 0.7) * 0.018 * (1 - sleepK) - GROOVE_DIP * beat;
     let sqTarget = 1 + breath * 0.013 * (1 + sleepK), sqFreq = 3.2, sqZeta = 0.3;
 
     // hop: crouch, launch, fly, land
@@ -1439,7 +1456,8 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
       const twist = legPose[0].hip * rig.legs[0].sign + legPose[1].hip * rig.legs[1].sign;
       stepSpring(chestTwist, twist, 2.5, 0.5, dt);
       // head turn split between neck (40%) and head (60%) so it bends naturally
-      _e.set(clamp(head.x.x, -0.45, 0.5), clamp(head.y.x - 0.7 * (0.3 * chestTwist.x - 0.15 * twist), -0.8, 0.8), clamp(head.z.x, -0.4, 0.4), "YXZ");
+      // (the nod to the music goes on after the springs, which would smooth the beat away)
+      _e.set(clamp(head.x.x + grooveNod, -0.45, 0.5), clamp(head.y.x - 0.7 * (0.3 * chestTwist.x - 0.15 * twist), -0.8, 0.8), clamp(head.z.x + grooveRoll, -0.4, 0.4), "YXZ");
       _q.setFromEuler(_e);
       poseBone(rig.neck, _q2.identity().slerp(_q, 0.4));
       poseBone(rig.head, _q2.identity().slerp(_q, 0.6));
@@ -1618,10 +1636,11 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
       hs.group.scale.set(size * (1 + HEADSET_OPEN * Math.sin(Math.PI * Math.sqrt(1 - worn))), size, size);
       hs.group.position.copy(hs.middle).y += HEADSET_LIFT * (1 - worn);
     }
-    // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes
-    if (asleep || mood === "thinking" || aha) {
+    // emotes beside the head: z's while asleep, a thought bubble while thinking, the "!" when an answer comes,
+    // notes while listening
+    if (asleep || mood === "thinking" || aha || listening) {
       toPx(headBone.getWorldPosition(_v).add(_v2.set(0.45, 0.55, 0)), _px);
-      for (const el of [zzz, thoughts, aha]) if (el) { el.style.left = `${_px.x}px`; el.style.top = `${_px.y}px`; }
+      for (const el of [zzz, thoughts, aha, notes]) if (el) { el.style.left = `${_px.x}px`; el.style.top = `${_px.y}px`; }
     }
   }
 
@@ -1721,7 +1740,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
         pointer: [pointer.x, pointer.y], head: [head.x.x, head.y.x], body: bodyYaw.x, fidget, gaze: [gaze.x.x / GAZE.x, gaze.y.x / (gaze.y.x > 0 ? GAZE.up : GAZE.down)],
         face: faceRig && Object.fromEntries(TARGETS.map((name) => [name, +faceRig.influences[faceRig.at[name]].toFixed(3)])), asleep,
         // the expression the face is easing toward, and the brows now (rad): [left, right] lift and tilt
-        laptop: +laptopS.x.toFixed(3), headset: +headsetS.x.toFixed(3), tag: +tagS.x.toFixed(3),
+        laptop: +laptopS.x.toFixed(3), headset: +headsetS.x.toFixed(3), groove: +grooveK.toFixed(3), tag: +tagS.x.toFixed(3),
         expression, brows: { lift: look.lift.map((s) => +s.x.toFixed(3)), tilt: look.tilt.map((s) => +s.x.toFixed(3)) },
         // each bouncing part's swing from rest (rad): [side, up]
         jiggle: model && Object.fromEntries(model.userData.jiggle.map((s) => [s.def.name, s.swing.map((v) => +v.toFixed(4))])) }),
@@ -1817,7 +1836,7 @@ export function createChibi(container, { mini = false, headset = false, lab = fa
       resizeObserver.disconnect();
       tag.dispose();
       if (laptop) { body.remove(laptop.group); laptop.dispose(); }
-      zzz.remove(); thoughts.remove(); aha?.remove();
+      zzz.remove(); thoughts.remove(); aha?.remove(); notes.remove();
       if (model) body.remove(model); // keep the cached model itself alive for the next mount
       envMap.dispose(); pmrem.dispose();
       blob.geometry.dispose(); blob.material.dispose(); blobTex.dispose();

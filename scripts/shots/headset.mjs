@@ -18,6 +18,12 @@ export default {
       run: new Function("c", `return c.controls.setHeadset(true).then(() => { c.step(${t}); })`),
       views: ["front", "head", "side"],
     })),
+    // listening: it nods along. A quarter of a beat apart, so the head is seen near the bottom and the top of its nod
+    ...[3, 3.15, 3.3, 3.45].map((t) => ({
+      label: `listening-${t}`,
+      run: new Function("c", `return c.controls.setHeadset(true).then(() => { c.step(${t}); })`),
+      views: ["front", "head", "side"],
+    })),
     { label: "coming-off", run: async (c) => { await c.controls.setHeadset(true); c.step(2); c.controls.setHeadset(false); c.step(0.4); }, views: ["front", "head"] },
     // (the hand at the chin: the laptop, which would be out by now, is held away)
     { label: "thinking", run: async (c) => { await c.controls.setHeadset(true); c.step(2); c.setLaptop(false); c.controls.think(); c.step(1.6); }, views: ["front", "head", "head34"] },
