@@ -99,11 +99,11 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 @media (prefers-reduced-motion: reduce) { .pulse::after { animation: none; } }
 
 /* bottom-left corner of Home: the Spotify card, and my GitHub contribution graph under it, the same size.
-   Outside .hero and above the chibi canvas so the cards can be clicked. As wide as the room left of the chibi
-   (he stands in the middle, and is as big as the window is tall), up to 480px, where the graph fills its card. */
+   Outside .hero and above the chibi canvas so the cards can be clicked. The width is free to change: the graph
+   shows as many weeks as fit it (Contributions.jsx). */
 .corner {
   position: fixed; z-index: 2; left: clamp(16px, 3vw, 32px); bottom: clamp(16px, 3vw, 32px);
-  display: flex; flex-direction: column; gap: 12px; width: clamp(360px, 50vw - 20dvh - 44px, 480px);
+  display: flex; flex-direction: column; gap: 12px; width: 360px;
 }
 .now-playing, .contrib {
   position: relative; display: flex; height: 112px; padding: 12px 14px; overflow: hidden;
@@ -136,16 +136,12 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 @keyframes eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .now-playing, .contrib, .eq span { animation: none; transition: none; } }
 
-/* GitHub contributions: the squares of the graph on a GitHub profile, a column per week (Sunday on top), in
-   GitHub's greens. The squares grow and shrink with the card. */
-.contrib { flex-direction: column; justify-content: space-between; container-type: inline-size; }
-.contrib-head { display: flex; align-items: center; gap: 7px; font-size: .9rem; }
-.contrib-head svg { flex: none; width: 15px; height: 15px; }
-.contrib-grid { display: grid; gap: max(1px, .4cqw); }
-.contrib-grid i {
-  aspect-ratio: 1; border-radius: 2px; background: #ebedf0;
-  outline: 1px solid rgba(27,31,35,.06); outline-offset: -1px;
-}
+/* GitHub contributions: a column per week (Sunday on top), newest on the right, in GitHub's own greens.
+   The gap is GAP in Contributions.jsx. */
+.contrib { flex-direction: column; justify-content: space-between; }
+.contrib .np-label svg { color: #181717; }
+.contrib-grid { display: grid; gap: 2px; }
+.contrib-grid i { aspect-ratio: 1; border-radius: 2px; background: #ebedf0; }
 .contrib-grid [data-level="1"] { background: #9be9a8; }
 .contrib-grid [data-level="2"] { background: #40c463; }
 .contrib-grid [data-level="3"] { background: #30a14e; }
