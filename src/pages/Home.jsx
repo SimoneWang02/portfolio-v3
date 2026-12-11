@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import Contributions from "../components/Contributions.jsx";
 import NowPlaying from "../components/NowPlaying.jsx";
 
 // line icons for the blurb list (Lucide shapes)
@@ -69,7 +70,11 @@ export default function Home({ track }) {
           )}
         </div>
       </header>
-      <NowPlaying track={track} />
+      {/* bottom-left corner: what I'm listening to, and my GitHub activity under it */}
+      <div className="corner">
+        <NowPlaying track={track} />
+        <Contributions />
+      </div>
     </main>
   );
 }

@@ -9,7 +9,7 @@ function ago(iso) {
   return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 }
 
-// My current (or last played) Spotify track (useNowPlaying, in App), pinned bottom-left on Home.
+// My current (or last played) Spotify track (useNowPlaying, in App), in Home's bottom-left corner.
 export default function NowPlaying({ track }) {
   if (!track) return null;
   const { playing, title, artists, image, url, progressMs, durationMs, playedAt } = track;
