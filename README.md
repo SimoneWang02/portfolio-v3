@@ -11,7 +11,7 @@ Hey! This is my personal site, and it comes with a tiny 3D me you can talk to.
 - **A little 3D me.** He breathes, blinks, hops, waves and moves his mouth when he talks. Click on him and you might get a high-five.
 - **A chat.** Ask him anything about me. If he doesn't know the answer, he sends me the question, and once I reply he'll know it next time.
 - **What I'm listening to.** A Spotify card on the home page, and the chibi puts its headphones on while a song is playing. No judging, please.
-- **What I've been shipping.** Under it, my GitHub contribution heatmap for the last few months, in the same shades as on my profile.
+- **What I've been shipping.** Under it, my last year of GitHub contributions, in the same squares and shades as on my profile.
 - **My experience and projects.** The usual portfolio stuff, with mini-me hanging out in the corner.
 
 ## How I made it

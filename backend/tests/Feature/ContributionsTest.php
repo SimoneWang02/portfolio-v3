@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Services\GitHubClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -24,20 +23,18 @@ class ContributionsTest extends TestCase
         $day = fn (int $n) => ['date' => date('Y-m-d', strtotime("2026-01-04 +$n days")), 'contributionCount' => 0, 'contributionLevel' => 'NONE'];
         $weeks = array_map(fn (int $w) => ['contributionDays' => array_map(fn (int $d) => $day($w * 7 + $d), range(0, $w === 52 ? 3 : 6))], range(0, 52));
         $weeks[52]['contributionDays'][2] = ['date' => '2027-01-05', 'contributionCount' => 12, 'contributionLevel' => 'THIRD_QUARTILE'];
-        $weeks[0]['contributionDays'][0]['contributionCount'] = 99; // outside the weeks shown: must not be counted
 
         return ['data' => ['viewer' => ['contributionsCollection' => ['contributionCalendar' => ['weeks' => $weeks]]]]];
     }
 
-    public function test_the_last_weeks_are_returned_with_numeric_levels(): void
+    public function test_the_year_is_returned_a_day_at_a_time_with_numeric_levels(): void
     {
         Http::fake(['api.github.com/graphql' => Http::response($this->calendar())]);
 
-        $response = $this->getJson('/api/contributions')->assertOk()->assertJson(['total' => 12]);
+        $days = $this->getJson('/api/contributions')->assertOk()->json('days');
 
-        $days = $response->json('days');
-        $this->assertCount((GitHubClient::WEEKS - 1) * 7 + 4, $days);
-        $this->assertSame(0, (int) date('w', strtotime($days[0]['date']))); // starts on a Sunday, so the columns line up
+        $this->assertCount(52 * 7 + 4, $days);
+        $this->assertSame('2026-01-04', $days[0]['date']);
         $this->assertSame(['date' => '2027-01-05', 'count' => 12, 'level' => 3], $days[count($days) - 2]);
         Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer token'));
     }
