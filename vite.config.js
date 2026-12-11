@@ -9,7 +9,7 @@ import react from "@vitejs/plugin-react";
 // before the face rig, the chibi has no eyelids, lips or grin to move. So each model's address carries the hash
 // of its contents: /chibi-rigged.glb?v=1a2b3c4d5e, the same in the code (createChibi.js) and in index.html's
 // preloads (they must match to the letter, or the model is downloaded twice).
-const MODELS = { __CHIBI_MODEL_URL__: "chibi-rigged.glb", __CHIBI_LITE_URL__: "chibi-rigged-lite.glb" };
+const MODELS = { __CHIBI_MODEL_URL__: "chibi-rigged.glb", __CHIBI_LITE_URL__: "chibi-rigged-lite.glb", __CHIBI_HEADSET_URL__: "chibi-headset.glb" };
 function versionedModels() {
   const urls = Object.fromEntries(Object.entries(MODELS).map(([key, name]) => {
     const file = readFileSync(fileURLToPath(new URL(`./public/${name}`, import.meta.url)));

@@ -45,7 +45,7 @@ const FACTS = [
 const STATUS_UNTIL = new Date(2028, 8, 1); // 1 Sep 2028
 
 // The chibi and chat dock are rendered by App (they persist across pages); Home adds the intro behind them.
-export default function Home() {
+export default function Home({ track }) {
   // publish where the intro ends (--intro-bottom), so on phones the chibi is framed below it however the facts wrap
   const blurb = useRef(null);
   useLayoutEffect(() => {
@@ -69,7 +69,7 @@ export default function Home() {
           )}
         </div>
       </header>
-      <NowPlaying />
+      <NowPlaying track={track} />
     </main>
   );
 }

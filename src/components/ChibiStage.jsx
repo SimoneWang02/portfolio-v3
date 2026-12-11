@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 
 // Hosts the three.js chibi; hands its controls (think/startTalking/speakChunk/done) to the parent via controlsRef.
 // Full-bleed on Home; `mini` shrinks it (animated) into a small bottom-left companion for the other pages.
+// `headset`: it wears its headphones (while a song is playing).
 // three.js is most of the bundle, so it loads as its own chunk: the page and chat show up without waiting for it.
-export default function ChibiStage({ controlsRef, mini }) {
+export default function ChibiStage({ controlsRef, mini, headset }) {
   const stage = useRef(null);
   const chibi = useRef(null);
-  const miniNow = useRef(mini); // read when the chibi is created, which can be after a navigation
+  const miniNow = useRef(mini), headsetNow = useRef(headset); // read when the chibi is created, which can be after a navigation or a song starting
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -15,6 +16,7 @@ export default function ChibiStage({ controlsRef, mini }) {
       if (cancelled) return;
       c = createChibi(stage.current, {
         mini: miniNow.current,
+        headset: headsetNow.current,
         onError: setError,
       });
       chibi.current = controlsRef.current = c;
@@ -31,6 +33,7 @@ export default function ChibiStage({ controlsRef, mini }) {
   }, [controlsRef]);
 
   useEffect(() => { miniNow.current = mini; chibi.current?.setMini(mini); }, [mini]);
+  useEffect(() => { headsetNow.current = headset; chibi.current?.setHeadset(headset); }, [headset]);
 
   return (
     <div className={`stage${mini ? " mini" : ""}`} ref={stage}>

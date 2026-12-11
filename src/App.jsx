@@ -8,6 +8,7 @@ import SocialLinks from "./components/SocialLinks.jsx";
 import ChibiStage from "./components/ChibiStage.jsx";
 import ChatPanel from "./components/ChatPanel.jsx";
 import { useChat } from "./hooks/useChat.js";
+import { useNowPlaying } from "./hooks/useNowPlaying.js";
 
 const PAGES = ["/experience", "/projects"]; // everything else falls through to Home
 const TITLES = { "/experience": "Experience | Simone Wang", "/projects": "Projects | Simone Wang" }; // Home keeps index.html's
@@ -17,6 +18,7 @@ export default function App() {
   // chibi + chat live here so they persist across pages: full-size on Home, a small companion elsewhere
   const chibi = useRef(null);
   const chat = useChat(chibi);
+  const track = useNowPlaying(); // what I'm listening to: Home's card shows it, and the chibi puts its headphones on
   const { pathname } = useLocation();
   const page = pathname.replace(/\/+$/, "");
   const isHome = !PAGES.includes(page);
@@ -31,12 +33,12 @@ export default function App() {
       <Nav />
       <SocialLinks />
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/" element={<Home track={track} />} />
         <Route path="/experience" element={<Experience />} />
         <Route path="/projects" element={<Projects />} />
-        <Route path="*" element={<Home />} />
+        <Route path="*" element={<Home track={track} />} />
       </Routes>
-      <ChibiStage controlsRef={chibi} mini={!isHome} />
+      <ChibiStage controlsRef={chibi} mini={!isHome} headset={!!track?.playing} />
       <ChatPanel {...chat} collapsed={!isHome || narrow} />
     </>
   );

@@ -36,6 +36,7 @@ function panel() {
     ["States", [["idle", () => c.setMood("idle")], ["think", () => c.controls.think()], ["think, then answer", answer], ["wave", c.wave],
       ["high five", highFive], ["hop", () => c.hop(1)], ["spin", () => c.spin()], ["sleep", c.sleep]]],
     ["The laptop", [["laptop out", () => c.setLaptop(true)], ["laptop away", () => c.setLaptop(false)], ["laptop free", () => c.setLaptop(null)]]],
+    ["The headset", [["headset on", () => c.controls.setHeadset(true)], ["headset off", () => c.controls.setHeadset(false)]]],
     ["Gestures", ["explainL", "explainR", "open", "present", "chest", "shrug"].map((g) => [g, () => c.gesture(g)])],
     ["Hold both hands in a shape", [...c.hands.map((h) => [h, () => hold(h)]), ["let go", () => hold(null)]]],
     ["Hold the eyes", [["left", [-1, 0]], ["right", [1, 0]], ["up", [0, 1]], ["down", [0, -1]], ["up left", [-0.8, 1]], ["free", null]].map(([l, g]) => [`eyes ${l}`, () => c.setGaze(g)])],
