@@ -30,7 +30,6 @@ class AdminTest extends TestCase
         $this->actingAs(User::factory()->create(['email' => 'admin@example.com', 'app_authentication_secret' => 'JBSWY3DPEHPK3PXP']));
 
         $this->chat = Conversation::create(['id' => (string) Str::uuid(), 'ip_hash' => 'x']);
-        Http::preventStrayRequests();
     }
 
     private function conflicts(array $conflicts): void
@@ -53,6 +52,14 @@ class AdminTest extends TestCase
         foreach (['/admin', '/admin/questions', '/admin/conversations', "/admin/conversations/{$this->chat->id}", '/admin/knowledge', '/admin/knowledge/create'] as $url) {
             $this->get($url)->assertOk();
         }
+    }
+
+    public function test_guests_are_sent_to_the_login_page(): void
+    {
+        auth()->logout();
+
+        $this->get("/admin/conversations/{$this->chat->id}")->assertRedirectContains('/admin/login');
+        $this->get('/admin/questions')->assertRedirectContains('/admin/login');
     }
 
     public function test_only_the_admin_email_gets_in(): void

@@ -42,7 +42,7 @@ return [
     ],
 
     'chat' => [
-        'ip_salt' => env('IP_HASH_SALT', ''),
+        'ip_salt' => env('IP_HASH_SALT') ?: (string) env('APP_KEY'), // never unsalted: every IPv4 address could be guessed back from its hash
         'persona_path' => env('PERSONA_PATH', base_path('../persona.md')),
         'admin_email' => env('ADMIN_EMAIL'),
     ],

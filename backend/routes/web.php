@@ -13,5 +13,6 @@ $spa = function (Request $request) {
     return response()->file($index, ['Cache-Control' => 'no-cache']);
 };
 
-Route::get('/', $spa);
-Route::fallback($spa);
+// no session for a static page: the web group would store every visitor's (and every bot's) raw IP and set two cookies
+Route::get('/', $spa)->withoutMiddleware('web');
+Route::fallback($spa)->withoutMiddleware('web');

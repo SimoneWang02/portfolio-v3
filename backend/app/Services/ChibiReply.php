@@ -3,7 +3,7 @@
 namespace App\Services;
 
 // One turn of the chibi: streams the reply, hands forward_question calls to $forward, and makes sure a question
-// it claims to have passed on really is. Used by the eval command; mirrors ChatController::reply().
+// it claims to have passed on really is. Used by the chat (ChatController) and by the eval command, so the eval grades what visitors get.
 class ChibiReply
 {
     public const FORWARDED = 'Forwarded to the real me.';
@@ -33,7 +33,8 @@ class ChibiReply
     /**
      * @param  callable(string): void  $emit  gets the visible reply as it streams
      * @param  callable(array): string  $forward  handles one forward_question call and returns the tool result
-     * @return array{forwarded: bool, faked: bool} faked: the model only said it passed the question on, so the tool was forced
+     * @return array{forwarded: bool, faked: bool, complete: bool} faked: the model only said it passed the question on, so the tool was forced;
+     *                                                              complete: the visible reply reached its end, not cut off part-way
      */
     public function stream(array $messages, callable $emit, callable $forward): array
     {
@@ -41,7 +42,7 @@ class ChibiReply
 
         if (! $first['tool_calls']) {
             if (! preg_match(self::CLAIMS_FORWARD, $first['content'])) {
-                return ['forwarded' => false, 'faked' => false];
+                return ['forwarded' => false, 'faked' => false, 'complete' => $first['done']];
             }
             // it told the visitor it passed the question on but never called the tool: ask again with the
             // tool forced, quietly, so the question really reaches the dashboard
@@ -50,7 +51,7 @@ class ChibiReply
                 $forward($call);
             }
 
-            return ['forwarded' => true, 'faked' => true];
+            return ['forwarded' => true, 'faked' => true, 'complete' => $first['done']];
         }
 
         $messages[] = ['role' => 'assistant', 'content' => $first['content'], 'tool_calls' => $first['tool_calls']];
@@ -61,11 +62,12 @@ class ChibiReply
             $messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $result];
         }
         // the model often writes its "passed it on" line alongside the call; if that's already true, don't say it twice
+        $complete = $first['done'];
         if (trim($first['content']) === '' || ! $allForwarded) {
             // no tools on the follow-up, so the model can't loop
-            $this->ai->stream($messages, null, $emit);
+            $complete = $this->ai->stream($messages, null, $emit)['done'] && $complete;
         }
 
-        return ['forwarded' => true, 'faked' => false];
+        return ['forwarded' => true, 'faked' => false, 'complete' => $complete];
     }
 }
