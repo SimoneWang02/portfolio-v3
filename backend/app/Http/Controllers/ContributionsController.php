@@ -11,6 +11,8 @@ use Throwable;
 // GET /api/contributions: my recent GitHub contribution calendar for the homepage heatmap.
 class ContributionsController extends Controller
 {
+    private const CACHE_KEY = 'github:contributions:year';
+
     private const CACHE_SECONDS = 3600;
 
     private const MISS_SECONDS = 60;
@@ -21,15 +23,15 @@ class ContributionsController extends Controller
             return response()->noContent();
         }
 
-        $cached = Cache::get('github:contributions');
+        $cached = Cache::get(self::CACHE_KEY);
         if ($cached === null) {
             try {
                 $cached = ['calendar' => $github->contributions()];
-                Cache::put('github:contributions', $cached, self::CACHE_SECONDS);
+                Cache::put(self::CACHE_KEY, $cached, self::CACHE_SECONDS);
             } catch (Throwable $e) {
                 report($e);
                 $cached = ['calendar' => null];
-                Cache::put('github:contributions', $cached, self::MISS_SECONDS); // retry soon, but not on every request
+                Cache::put(self::CACHE_KEY, $cached, self::MISS_SECONDS); // retry soon, but not on every request
             }
         }
 
