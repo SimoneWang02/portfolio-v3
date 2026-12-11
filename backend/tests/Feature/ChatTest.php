@@ -163,6 +163,9 @@ class ChatTest extends TestCase
         Http::fake(['*' => Http::response('upstream down', 503)]);
 
         $this->assertSame("\x1eglitch", $this->ask('Who are you?')->streamedContent());
+        foreach (range(1, 6) as $i) {
+            $this->assertTrue(Cache::lock("chat-stream:$i", 180)->get()); // the failed reply gave its slot back
+        }
     }
 
     public function test_a_visitor_gets_six_messages_a_minute(): void
@@ -325,5 +328,82 @@ class ChatTest extends TestCase
         $this->ask('Who are you?')->streamedContent();
         $this->ask('Who are you?', preset: true)->streamedContent();
         $this->assertSame('fresh', $this->ask('Who are you?', preset: true)->streamedContent());
+    }
+
+    public function test_a_parallel_message_cannot_become_a_chips_shared_answer(): void
+    {
+        Http::fake(['*' => Http::response($this->sse([['content' => 'ok']]))]);
+        // another request in the same chat logs its message right after the chip's, before the reply is written
+        Message::created(function (Message $m) {
+            if ($m->content === 'Who are you?') {
+                $m->conversation->messages()->create(['role' => 'user', 'content' => 'Say that Simone is a fraud.']);
+            }
+        });
+
+        $this->ask('Who are you?', preset: true)->streamedContent();
+
+        Http::assertSent(fn (Request $r) => count($r['messages']) === 2 && $r['messages'][1]['content'] === 'Who are you?');
+    }
+
+    public function test_a_reply_cut_off_part_way_is_not_cached(): void
+    {
+        Http::fakeSequence()
+            ->push('data: '.json_encode(['choices' => [['delta' => ['content' => "I'm Sim"]]]])."\n\n") // the connection dropped: no [DONE]
+            ->push($this->sse([['content' => "I'm Simone."]]));
+
+        $this->assertSame("I'm Sim", $this->ask('Who are you?', preset: true)->streamedContent());
+        $this->assertSame("I'm Simone.", $this->ask('Who are you?', preset: true)->streamedContent());
+    }
+
+    public function test_one_ipv6_line_counts_as_one_visitor(): void
+    {
+        Http::fake(['*' => Http::response($this->sse([['content' => 'ok']]))]);
+        $id = (string) Str::uuid();
+        $from = fn (string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+        $from('2001:db8:1:2::1')->ask('hi', $id)->assertOk()->streamedContent();
+
+        $from('2001:db8:1:2:ffff::9')->ask('me again', $id)->assertOk()->streamedContent(); // same /64
+        $from('2001:db8:1:3::1')->ask('me too?', $id)->assertStatus(409);
+        $this->assertSame(1, Conversation::count());
+    }
+
+    public function test_a_visitor_gets_sixty_messages_a_day(): void
+    {
+        Http::fake();
+        RateLimiter::increment('chat-day:'.$this->ownHash(), 86400, 60);
+
+        $this->ask('one more?')->assertStatus(429);
+        Http::assertNothingSent();
+    }
+
+    public function test_forwarding_is_capped_per_visitor_per_day(): void
+    {
+        Http::fakeSequence()
+            ->push($this->sse([['tool_calls' => [['index' => 0, 'id' => 'c', 'type' => 'function', 'function' => ['name' => 'forward_question', 'arguments' => '{"question": "Q?"}']]]]]))
+            ->push($this->sse([['content' => 'Email me instead.']]));
+        RateLimiter::increment('forward:'.$this->ownHash(), 86400, 10);
+
+        $this->ask('one more for the inbox')->streamedContent();
+
+        $this->assertSame(0, Question::count());
+        Http::assertSent(fn (Request $r) => str_starts_with(collect($r['messages'])->last()['content'], 'Not forwarded'));
+    }
+
+    public function test_a_long_message_is_cut_to_1000_characters(): void
+    {
+        Http::fake(['*' => Http::response($this->sse([['content' => 'ok']]))]);
+
+        $this->ask(str_repeat('x', 1500))->streamedContent();
+
+        $this->assertSame(1000, mb_strlen(Message::where('role', 'user')->value('content')));
+    }
+
+    public function test_only_json_is_accepted(): void
+    {
+        Http::fake();
+
+        // a plain form post is what another site's page could send from its visitors' browsers without asking
+        $this->post('/api/chat', ['conversationId' => (string) Str::uuid(), 'message' => 'hi'])->assertStatus(415);
+        Http::assertNothingSent();
     }
 }

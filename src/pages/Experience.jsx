@@ -35,7 +35,7 @@ export default function Experience() {
   const root = useReveal();
   return (
     <main className="page experience" ref={root}>
-      <h1 className="sr-only">Experience</h1>
+      <h1 className="sr-only" tabIndex={-1}>Experience</h1>
       <ol className="timeline">
         {EXPERIENCE.map((e) => (
           <li key={e.title} className="tl-item">

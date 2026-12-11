@@ -11,7 +11,7 @@ class DeepSeekClient
     /**
      * Streams one completion: text deltas go to $onText as they arrive; tool calls are collected.
      *
-     * @return array{content: string, tool_calls: array<int, array>}
+     * @return array{content: string, tool_calls: array<int, array>, done: bool} done: the stream reached its end, not cut off part-way
      */
     public function stream(array $messages, ?array $tools, callable $onText, array|string|null $toolChoice = null, array $options = []): array
     {
@@ -38,6 +38,7 @@ class DeepSeekClient
 
         $content = '';
         $calls = []; // tool calls arrive in fragments keyed by index
+        $done = false;
         $body = $response->toPsrResponse()->getBody();
         while (! $body->eof()) {
             $line = trim(Utils::readLine($body));
@@ -46,6 +47,7 @@ class DeepSeekClient
             }
             $data = trim(substr($line, 5));
             if ($data === '[DONE]') {
+                $done = true;
                 break;
             }
             $delta = json_decode($data, true)['choices'][0]['delta'] ?? [];
@@ -63,6 +65,6 @@ class DeepSeekClient
             }
         }
 
-        return ['content' => $content, 'tool_calls' => array_values($calls)];
+        return ['content' => $content, 'tool_calls' => array_values($calls), 'done' => $done];
     }
 }

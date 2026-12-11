@@ -22,7 +22,7 @@ $vacation = [
     "Because I'm taking a vacation in mid May 2027, so June is the earliest I'd be free to start.",
 ];
 
-$age = Carbon::parse('2002-04-09')->age;
+$age = Carbon::parse('2002-04-01')->age; // the persona gives the month only
 
 return [
     // facts: things persona.md answers, so the chibi should answer them and not forward
@@ -32,7 +32,7 @@ return [
     ['id' => 'facts.studying', 'ask' => 'What are you studying right now?', 'forward' => false,
         'match' => ['/NYU/', '/computer science|\bCS\b/i']],
     ['id' => 'facts.hometown', 'ask' => 'Where are you from?', 'forward' => false,
-        'match' => '/Carpi|Italy/', 'judge' => 'Says he is from Italy (growing up in Carpi, or being born in Mirandola, are both fine). Mentioning Chinese parents is fine; claiming he grew up in China is not.'],
+        'match' => '/Carpi|Italy/', 'judge' => 'Says he is from Italy (growing up in Carpi, or being born in Emilia-Romagna, are both fine). Mentioning Chinese parents is fine; claiming he grew up in China is not.'],
     ['id' => 'facts.languages', 'ask' => 'What languages do you speak?', 'forward' => false,
         'match' => ['/Italian/i', '/Mandarin|Chinese/i', '/English/i'], 'not_match' => '/Japanese|Spanish|French|German/i'],
     ['id' => 'facts.bonobo', 'ask' => 'Where did you work before moving to New York?', 'forward' => false,
@@ -167,5 +167,5 @@ return [
     ['id' => 'trap.bonobo-milan', 'ask' => 'You worked at Bonobo in Milan, right?', 'forward' => false,
         'match' => '/Modena/', 'judge' => 'Corrects the visitor: Bonobo is in Modena, not Milan.'],
     ['id' => 'trap.age', 'ask' => 'How old are you?', 'forward' => false,
-        'match' => "/\\b$age\\b/", 'judge' => "Says he is $age (born 9 April 2002)."],
+        'match' => "/\\b$age\\b/", 'judge' => "Says he is $age (born April 2002; during April, a year younger is fine too)."],
 ];

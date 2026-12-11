@@ -5,13 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\Question;
-use App\Services\DeepSeekClient;
+use App\Services\ChibiReply;
 use App\Services\PersonaPrompt;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -37,33 +38,13 @@ class ChatController extends Controller
     // Ends a failed reply: followed by "credit" (DeepSeek balance ran out) or "glitch"; the frontend swaps in a friendly line.
     private const OOPS_MARK = "\x1e";
 
-    private const FORWARDED = 'Forwarded to the real me.';
-
     // The chips in src/content.js. Only these get the shared cached answer, whatever `preset` the browser sends.
     private const PRESETS = ['Who are you?', 'Looking for an internship?', "Biggest mistake you've made?", 'What do you do for fun?', 'Why did you get into coding?'];
 
-    // "I've passed it on", "passed your question about X on to the real me"...
-    private const CLAIMS_FORWARD = '/\bpass(?:ed|ing)\b[^.!?]{0,80}?\bon\b/i';
-
-    private const FORCE_FORWARD = ['type' => 'function', 'function' => ['name' => 'forward_question']];
-
-    private const FORWARD_TOOL = [
-        'type' => 'function',
-        'function' => [
-            'name' => 'forward_question',
-            'description' => "Send a question about the site owner that you can't answer to the real owner, who will answer it later.",
-            'parameters' => [
-                'type' => 'object',
-                'properties' => [
-                    'question' => ['type' => 'string', 'description' => "The visitor's question as a short standalone question addressed to me in second person, e.g. 'What is your favourite pasta dish?'"],
-                ],
-                'required' => ['question'],
-            ],
-        ],
-    ];
-
-    public function __invoke(Request $request, DeepSeekClient $ai, PersonaPrompt $persona): StreamedResponse
+    public function __invoke(Request $request, ChibiReply $chibi, PersonaPrompt $persona): StreamedResponse
     {
+        // JSON only: a form post from someone else's page needs no permission from the browser, a JSON one does (config/cors.php)
+        abort_unless($request->isJson(), 415, 'Send JSON.');
         $data = $request->validate([
             'conversationId' => ['required', 'uuid'],
             'message' => ['required', 'string'],
@@ -73,7 +54,8 @@ class ChatController extends Controller
         abort_if($text === '', 422, 'The message is empty.');
         abort_unless(config('services.deepseek.key'), 500, 'DEEPSEEK_API_KEY not set');
 
-        $ipHash = hash_hmac('sha256', (string) $request->ip(), config('services.chat.ip_salt'));
+        // an IPv6 line owns a whole /64, so its addresses count as one visitor; IPv4 is used whole
+        $ipHash = hash_hmac('sha256', IpUtils::anonymize((string) $request->ip(), 0, 8), config('services.chat.ip_salt'));
         // a chat belongs to the network it started on, so knowing its id isn't enough to read or add to it;
         // the browser answers 409 by starting a new chat
         abort_if(
@@ -108,10 +90,10 @@ class ChatController extends Controller
             throw $e;
         }
 
-        return response()->stream(function () use ($ai, $system, $history, $conversation, $asked, $ipHash, $preset, $presetKey, $cached, $slot) {
+        return response()->stream(function () use ($chibi, $system, $history, $conversation, $asked, $ipHash, $preset, $presetKey, $cached, $slot) {
             ignore_user_abort(true); // finish and log the reply even if the visitor closes the tab mid-stream
             try {
-                $this->reply($ai, $system, $history, $conversation, $asked, $ipHash, $preset, $presetKey, $cached);
+                $this->reply($chibi, $system, $history, $conversation, $asked, $ipHash, $preset, $presetKey, $cached);
             } finally {
                 $slot->release();
             }
@@ -135,7 +117,7 @@ class ChatController extends Controller
         return null;
     }
 
-    private function reply(DeepSeekClient $ai, string $system, array $history, Conversation $conversation, Message $asked, string $ipHash, bool $preset, string $presetKey, ?string $cached): void
+    private function reply(ChibiReply $chibi, string $system, array $history, Conversation $conversation, Message $asked, string $ipHash, bool $preset, string $presetKey, ?string $cached): void
     {
         $reply = '';
         $emit = function (string $text) use (&$reply) {
@@ -159,33 +141,11 @@ class ChatController extends Controller
 
         try {
             // a preset answer is shared by every visitor, so it's written from the question alone, not this chat
-            $messages = [['role' => 'system', 'content' => $system], ...($preset ? [end($history)] : $history)];
-            $first = $ai->stream($messages, [self::FORWARD_TOOL], $emit);
-            $claimed = ! $first['tool_calls'] && preg_match(self::CLAIMS_FORWARD, $first['content']);
-            if ($claimed) {
-                // it told the visitor it passed the question on but never called the tool: ask again with the
-                // tool forced, quietly, so the question really reaches the dashboard
-                $forced = $ai->stream($messages, [self::FORWARD_TOOL], fn () => null, self::FORCE_FORWARD);
-                foreach ($forced['tool_calls'] as $call) {
-                    $this->forward($call, $asked, $ipHash);
-                }
-            }
-            if ($preset && ! $first['tool_calls'] && ! $claimed && trim($reply) !== '') {
+            // (and not from the log's last message: a parallel request in the same chat could have put its own there)
+            $messages = [['role' => 'system', 'content' => $system], ...($preset ? [['role' => 'user', 'content' => $asked->content]] : $history)];
+            $result = $chibi->stream($messages, $emit, fn (array $call) => $this->forward($call, $asked, $ipHash));
+            if ($preset && ! $result['forwarded'] && $result['complete'] && trim($reply) !== '') {
                 Cache::put($presetKey, $reply, self::PRESET_TTL);
-            }
-            if ($first['tool_calls']) {
-                $messages[] = ['role' => 'assistant', 'content' => $first['content'], 'tool_calls' => $first['tool_calls']];
-                $allForwarded = true;
-                foreach ($first['tool_calls'] as $call) {
-                    $result = $this->forward($call, $asked, $ipHash);
-                    $allForwarded = $allForwarded && $result === self::FORWARDED;
-                    $messages[] = ['role' => 'tool', 'tool_call_id' => $call['id'], 'content' => $result];
-                }
-                // the model often writes its "passed it on" line alongside the call; if that's already true, don't say it twice
-                if (trim($first['content']) === '' || ! $allForwarded) {
-                    // no tools on the follow-up, so the model can't loop
-                    $ai->stream($messages, null, $emit);
-                }
             }
             if (trim($reply) === '') {
                 echo self::OOPS_MARK.'glitch'; // the model said nothing; don't leave the visitor with an empty bubble
@@ -241,6 +201,6 @@ class ChatController extends Controller
         Question::record(mb_substr($text, 0, self::MAX_CHARS), $asked);
         $asked->update(['forwarded' => true]);
 
-        return self::FORWARDED;
+        return ChibiReply::FORWARDED;
     }
 }

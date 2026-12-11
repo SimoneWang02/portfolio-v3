@@ -4,7 +4,7 @@
 // The lighter model that touch screens load is made from the last stage's, the same way.
 // usage: node scripts/build-model.mjs
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 const SOURCE = "models-src/chibi-rigged-source.glb";
@@ -25,13 +25,15 @@ const LITE_STAGES = [
   "scripts/bake-ao.mjs",       // contact shading again: its values are smoothed between the vertices there are
 ];
 
-const dir = ".cache/model";
+// MODEL_CACHE: another folder for the stages' files, so two builds at once don't delete each other's
+const dir = process.env.MODEL_CACHE || ".cache/model";
 mkdirSync(dir, { recursive: true });
 // (a stage that has been renamed or moved would otherwise leave its old file behind for other scripts to find)
 for (const f of readdirSync(dir)) if (f.endsWith(".glb")) rmSync(join(dir, f));
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
 
-// runs the stages from `input` on, compresses the last one's GLB into `out` and checks it
+// runs the stages from `input` on, compresses the last one's GLB and checks it, and only then puts it at `out`:
+// a build that fails leaves the model the site loads as it was
 function build(stages, input, out, prefix, ...verify) {
   for (const [i, script] of stages.entries()) {
     const next = join(dir, `${prefix}${i + 1}-${script.split("/").pop().replace(/\.mjs$/, "")}.glb`);
@@ -40,10 +42,12 @@ function build(stages, input, out, prefix, ...verify) {
     input = next;
   }
   console.log(`\n# gltf-transform optimize -> ${out}`);
-  run("node_modules/.bin/gltf-transform", ["optimize", input, out,
+  const packed = join(dir, `${prefix}packed.glb`);
+  run("node_modules/.bin/gltf-transform", ["optimize", input, packed,
     "--simplify", "false", "--texture-compress", "webp", "--texture-size", "2048", "--compress", "meshopt"]);
   console.log("\n# verify");
-  run(process.execPath, ["scripts/verify-model.mjs", SOURCE, input, out, ...verify]);
+  run(process.execPath, ["scripts/verify-model.mjs", SOURCE, input, packed, ...verify]);
+  renameSync(packed, out);
   return input;
 }
 

@@ -1,6 +1,7 @@
 :root {
-  --bg1: #f4f4f2; --bg2: #eef1f3; --ink: #1e1b4b; --muted: #6b7280;
+  --bg1: #f4f4f2; --bg2: #eef1f3; --ink: #1e1b4b; --muted: #676e7c;
   --accent: #1e3a8a; --accent2: #3b82f6; --card: rgba(255,255,255,.85);
+  --accent2-text: #2563eb; /* accent2 for small text: 4.5:1 on the page and the cards, where accent2 is 3.2 to 3.7 */
   --shadow: 0 10px 30px rgba(30,27,75,.12);
   /* top-right social row; the chat dock opens to just below it */
   --edge: 20px; --social: 64px; --social-gap: 16px;
@@ -8,6 +9,9 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
+/* a link reached with Tab is scrolled clear of the nav above and the chat bar below, not under them */
+html { scroll-padding: 76px 0 calc(var(--dock-header) + 12px); }
+h1[tabindex="-1"]:focus { outline: 0; } /* focused by App on a page change, for screen readers and the next Tab */
 body {
   font-family: "Fredoka", system-ui, sans-serif; color: var(--ink);
   background: radial-gradient(circle at 20% 10%, var(--bg1), transparent 60%),
@@ -281,6 +285,8 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
   background: transparent; border: 0; border-bottom: 1px solid rgba(30,27,75,.08);
 }
 .dock.minimized .dock-header { border-bottom: 0; }
+/* drawn inside the bar: .dock clips anything outside it */
+.dock-header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (hover: hover) { .dock-header:hover { background: rgba(59,130,246,.06); } }
 .dock-title { flex: 1; display: flex; flex-direction: column; line-height: 1.2; }
 .dock-title strong { font-weight: 600; font-size: .95rem; }
@@ -315,12 +321,12 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
 .msg.assistant > * + * { margin-top: 6px; }
 .msg.assistant ul, .msg.assistant ol { padding-left: 1.2em; white-space: normal; }
 .msg.assistant li + li { margin-top: 2px; }
-.msg.assistant a { color: var(--accent2); text-decoration: underline; text-underline-offset: 2px; }
+.msg.assistant a { color: var(--accent2-text); text-decoration: underline; text-underline-offset: 2px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
 .chip {
   font: inherit; font-size: .85rem; padding: 5px 12px; border-radius: 999px; cursor: pointer;
-  border: 1.5px solid rgba(59,130,246,.4); background: #fff; color: var(--accent2);
+  border: 1.5px solid rgba(59,130,246,.4); background: #fff; color: var(--accent2-text);
   transition: background .15s;
 }
 @media (hover: hover) { .chip:hover { background: rgba(59,130,246,.08); } }
@@ -332,6 +338,7 @@ h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2));
   flex: 1; min-width: 0; font: inherit; font-size: 1rem; outline: 0; color: var(--ink);
   padding: 9px 12px; border-radius: 8px; border: 1px solid transparent; background: #f3f2f8;
 }
+.ask input::placeholder { color: var(--muted); opacity: 1; } /* browsers' own greys are too faint here */
 .ask input:focus { border-color: var(--accent2); background: #fff; }
 .ask button {
   display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0;
@@ -441,7 +448,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 
 /* ---------- experience: vertical timeline ---------- */
 .experience p { margin: 0; font-size: 1rem; line-height: 1.5; } /* undo the stub-page lede size */
-.experience .tl-dates { color: var(--accent2); font-weight: 600; font-size: .9rem; }
+.experience .tl-dates { color: var(--accent2-text); font-weight: 600; font-size: .9rem; }
 .tl-about { color: var(--muted); }
 
 /* the line runs down the left; each stop (school / job) gets an icon marker on it */
@@ -504,7 +511,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 .experience .tl-summary { margin-top: 12px; color: #374151; }
 .tl-toggle {
   display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; padding: 4px 0;
-  font: inherit; font-size: .9rem; font-weight: 600; color: var(--accent2);
+  font: inherit; font-size: .9rem; font-weight: 600; color: var(--accent2-text);
   background: none; border: 0; cursor: pointer;
 }
 .tl-toggle:hover { color: var(--accent); }
@@ -524,7 +531,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 
 /* ---------- projects: photo cards ---------- */
 .projects p { margin: 0; font-size: 1rem; line-height: 1.5; } /* undo the stub-page lede size */
-.projects .tl-dates { color: var(--accent2); font-weight: 600; font-size: .9rem; }
+.projects .tl-dates { color: var(--accent2-text); font-weight: 600; font-size: .9rem; }
 .projects .pj-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .pj-type {
   padding: 1px 10px; border-radius: 999px; font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
@@ -555,7 +562,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 .pj-body h2 { margin: 2px 0; font-size: 1.5rem; font-weight: 700; color: var(--ink); }
 .pj-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 14px; }
 .pj-actions .tl-toggle { margin-top: 0; }
-.pj-actions a { font-size: .9rem; font-weight: 600; color: var(--accent2); text-decoration: none; }
+.pj-actions a { font-size: .9rem; font-weight: 600; color: var(--accent2-text); text-decoration: none; }
 .pj-actions a:hover { color: var(--accent); }
 /* the details panel spans under both the photo and the text */
 .pj-card .tl-details { grid-column: 1 / -1; order: 2; }
@@ -574,7 +581,7 @@ button[disabled] { opacity: .5; cursor: not-allowed; }
 
 /* scroll-in reveal (useReveal adds .in) */
 .reveal { opacity: 0; transform: translateY(16px); transition: opacity .5s ease, transform .5s cubic-bezier(.2,.8,.3,1); }
-.reveal.in { opacity: 1; transform: none; }
+.reveal.in, .reveal:focus-within { opacity: 1; transform: none; } /* (a link focused with Tab before its card scrolled in) */
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } }
 
 @media (max-width: 599px) {

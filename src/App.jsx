@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import Home from "./pages/Home.jsx";
 import Experience from "./pages/Experience.jsx";
 import Projects from "./pages/Projects.jsx";
@@ -20,13 +20,17 @@ export default function App() {
   const chat = useChat(chibi);
   const track = useNowPlaying(); // what I'm listening to: Home's card shows it, and the chibi puts its headphones on
   const { pathname } = useLocation();
-  const page = pathname.replace(/\/+$/, "");
+  const page = pathname.replace(/\/+$/, "").toLowerCase(); // (the router matches /Projects too)
+  const navType = useNavigationType();
   const isHome = !PAGES.includes(page);
   // on phones the open chat would cover the chibi, so Home starts with it minimized too (read per navigation,
   // so resizing or rotating doesn't open/close it under the visitor)
   const narrow = useMemo(() => matchMedia(NARROW).matches, [page]);
   useEffect(() => {
     document.title = TITLES[page] ?? "Simone Wang | Software Developer";
+    if (navType === "POP") return; // the first load, and Back/Forward: the browser restores the place
+    window.scrollTo(0, 0); // a page opens at its top
+    document.querySelector("main h1")?.focus({ preventScroll: true }); // and the next Tab starts in it, not back in the nav
   }, [page]);
   return (
     <>
@@ -36,7 +40,7 @@ export default function App() {
         <Route path="/" element={<Home track={track} />} />
         <Route path="/experience" element={<Experience />} />
         <Route path="/projects" element={<Projects />} />
-        <Route path="*" element={<Home track={track} />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <ChibiStage controlsRef={chibi} mini={!isHome} headset={!!track?.playing} />
       <ChatPanel {...chat} collapsed={!isHome || narrow} />

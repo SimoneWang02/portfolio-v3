@@ -20,13 +20,15 @@ function tip({ date, count }) {
 // My recent GitHub contributions (/api/contributions sends a year), under the Spotify card on Home: a column per
 // week with Sunday on top, in GitHub's shade for each day. It shows as many of the latest weeks as fit the card's
 // width, and says since when.
+let lastCalendar = null; // kept between visits to Home, so the card is there at once and the Spotify card above doesn't jump
+
 export default function Contributions() {
-  const [calendar, setCalendar] = useState(null);
+  const [calendar, setCalendar] = useState(lastCalendar);
   useEffect(() => {
     let stopped = false;
     fetch("/api/contributions")
       .then((res) => (res.status === 200 ? res.json() : null))
-      .then((data) => { if (!stopped) setCalendar(data); })
+      .then((data) => { lastCalendar = data; if (!stopped) setCalendar(data); })
       .catch(console.error);
     return () => { stopped = true; };
   }, []);
